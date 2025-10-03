@@ -178,17 +178,16 @@ const AssignmentPage = () => {
       // Create a special submission type for attempt requests
       const { error } = await supabase
         .from('submissions')
-        .insert({
-          user_id: user.id,
-          course_id: courseId,
-          assignment_id: assignmentId,
-          type: 'attempt-request',
-          submission_data: {
-            currentAttempts: attemptCount,
-            requestDate: new Date().toISOString()
-          },
-          status: 'pending'
-        });
+          .insert({
+            user_id: user.id,
+            course_id: courseId,
+            assignment_id: assignmentId,
+            type: 'attempt-request',
+            submission_data: {
+              currentAttempts: attemptCount,
+              requestDate: new Date().toISOString()
+            }
+          });
 
       if (error) {
         console.error('Error submitting attempt request:', error);
