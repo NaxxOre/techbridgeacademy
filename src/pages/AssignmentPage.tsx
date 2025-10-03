@@ -92,7 +92,7 @@ const AssignmentPage = () => {
             setAttemptCount(attemptCount);
             setMaxAttempts(maxAttempts);
             
-            const canReattempt = data.status === 'pending' || (attemptCount < maxAttempts);
+            const canReattempt = !submissionData.passed && (attemptCount < maxAttempts);
             setCanAttempt(canReattempt);
             
             if (submissionData.answers) {
@@ -274,7 +274,7 @@ const AssignmentPage = () => {
         attemptCount: newAttemptCount,
         maxAttempts: maxAttempts,
         submissionDate: new Date().toISOString(),
-        status: passed ? 'pending' : (newAttemptCount >= maxAttempts ? 'failed' : 'failed')
+        status: 'pending'
       };
 
       // Save to Supabase
@@ -291,10 +291,11 @@ const AssignmentPage = () => {
             submission_data: {
               answers: quizAnswers,
               attemptCount: newAttemptCount,
-              maxAttempts: maxAttempts
+              maxAttempts: maxAttempts,
+              passed: passed
             },
             score: score,
-            status: quizSubmission.status
+            status: 'pending'
           });
 
         if (error) {
