@@ -315,24 +315,8 @@ const AssignmentPage = () => {
           setCanAttempt(false);
         }
 
-        if (passed) {
-          toast({
-            title: "Quiz Passed!",
-            description: `Congratulations! You scored ${score}%. Your submission is now pending admin approval to unlock the next module.`
-          });
-        } else {
-          if (attemptsRemaining > 0) {
-            toast({
-              title: "Quiz Failed",
-              description: `You scored ${score}%. You need ${quiz.passingScore}% to pass. You have ${attemptsRemaining} attempt(s) remaining.`
-            });
-          } else {
-            toast({
-              title: "Quiz Failed - Attempts Exhausted",
-              description: `You scored ${score}%. You have used all ${maxAttempts} attempts. You can request additional attempts from admin.`
-            });
-          }
-        }
+        // Navigate to results page
+        navigate(`/course/${courseId}/quiz/${assignmentId}/results`);
       } catch (error) {
         console.error('Error submitting quiz:', error);
         toast({
@@ -543,14 +527,6 @@ const AssignmentPage = () => {
                 </div>
               )}
               
-              {isQuiz && (submissionStatus === 'failed' || submissionStatus === 'pending') && canAttempt && (
-                <Button
-                  onClick={handleReattempt}
-                  className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
-                >
-                  Reattempt Quiz
-                </Button>
-              )}
               
               {isQuiz && !canAttempt && attemptCount >= maxAttempts && (
                 <div className="space-y-2">

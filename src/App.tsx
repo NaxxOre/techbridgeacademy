@@ -17,6 +17,7 @@ import Contact from "./pages/Contact";
 import Dashboard from "./pages/Dashboard";
 import AdminPanel from "./pages/AdminPanel";
 import AssignmentPage from "./pages/AssignmentPage";
+import QuizResults from "./pages/QuizResults";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -36,6 +37,7 @@ const App = () => (
                 <Route path="/course/:id" element={<CourseDetail />} />
                 <Route path="/course/:id/learn" element={<CourseLearning />} />
                 <Route path="/course/:courseId/assignment/:assignmentId" element={<AssignmentPage />} />
+                <Route path="/course/:courseId/quiz/:assignmentId/results" element={<QuizResults />} />
                 <Route path="/learn/:id" element={<CourseLearning />} />
                 <Route path="/about" element={<About />} />
                 <Route path="/contact" element={<Contact />} />
