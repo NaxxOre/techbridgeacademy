@@ -389,13 +389,13 @@ const SubmissionManager = () => {
                 <h4 className="font-semibold mb-2">Submission Content</h4>
                 {selectedSubmission.type === 'quiz' && selectedSubmission.answers ? (
                   <div className="space-y-2">
-                    {selectedSubmission.answers.map((answer: any, index: number) => (
-                      <div key={index} className="p-3 bg-gray-50 rounded-lg">
-                        <p className="font-medium">Question {index + 1}: {answer.question}</p>
-                        <p className="text-sm text-gray-600">Answer: {answer.selectedAnswer}</p>
-                        <p className="text-sm text-gray-600">Correct: {answer.isCorrect ? 'Yes' : 'No'}</p>
-                      </div>
-                    ))}
+                    <div className="p-3 bg-gray-50 rounded-lg">
+                      <p className="font-medium">Quiz Score: {selectedSubmission.score}%</p>
+                      <p className="text-sm text-gray-600 mt-2">
+                        Answers: {typeof selectedSubmission.answers === 'object' ? 
+                          Object.keys(selectedSubmission.answers).length : 0} questions answered
+                      </p>
+                    </div>
                   </div>
                 ) : (
                   <>
