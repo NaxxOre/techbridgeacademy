@@ -29,6 +29,10 @@ interface Submission {
   answers?: any[];
   fileUrl?: string;
   fileName?: string;
+  // Attempt request metadata (optional)
+  requestType?: string; // e.g., 'additional_attempt'
+  currentAttempts?: number;
+  requestDate?: string;
 }
 
 const SubmissionManager = () => {
@@ -86,7 +90,11 @@ const SubmissionManager = () => {
           answers: submissionData.answers,
           fileUrl: submissionData.file_url,
           fileName: submissionData.file_name,
-        };
+          // Attempt request fields
+          requestType: submissionData.request_type,
+          currentAttempts: submissionData.currentAttempts,
+          requestDate: submissionData.requestDate,
+        } as Submission;
       });
 
       setSubmissions(transformedSubmissions);
@@ -97,14 +105,30 @@ const SubmissionManager = () => {
 
   const updateSubmissionStatus = async (submissionId: string, status: 'approved' | 'rejected', feedback?: string, score?: number) => {
     try {
+      const target = submissions.find(sub => sub.id === submissionId);
+
+      // Build update payload; include score only for real quiz reviews
+      const updatePayload: any = {
+        status,
+        feedback,
+        ...(target?.type === 'quiz' && typeof score === 'number' ? { score } : {}),
+        reviewed_at: new Date().toISOString(),
+      };
+
+      // If approving an additional attempt request, grant +1 maxAttempts in submission_data
+      if (status === 'approved' && target?.requestType === 'additional_attempt') {
+        const newMax = (target.currentAttempts || 0) + 1;
+        updatePayload.submission_data = {
+          request_type: 'additional_attempt',
+          currentAttempts: target.currentAttempts,
+          requestDate: target.requestDate,
+          maxAttempts: newMax,
+        };
+      }
+
       const { error } = await supabase
         .from('submissions')
-        .update({
-          status,
-          feedback,
-          score,
-          reviewed_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq('id', submissionId);
 
       if (error) {
@@ -117,8 +141,8 @@ const SubmissionManager = () => {
         return;
       }
 
-      // If approved, unlock next module
-      if (status === 'approved') {
+      // If approved and NOT an attempt request, unlock next module
+      if (status === 'approved' && target?.requestType !== 'additional_attempt') {
         const submission = submissions.find(sub => sub.id === submissionId);
         if (submission) {
           // Find the current module that contains this assignment/quiz

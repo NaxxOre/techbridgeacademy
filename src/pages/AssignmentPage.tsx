@@ -175,20 +175,21 @@ const AssignmentPage = () => {
     try {
       const { supabase } = await import('@/integrations/supabase/client');
       
-      // Create a special submission type for attempt requests
+      // Create a request record as a quiz submission with a request flag (to satisfy DB constraints)
       const { error } = await supabase
         .from('submissions')
-          .insert({
-            user_id: user.id,
-            course_id: courseId,
-            assignment_id: assignmentId,
-            type: 'attempt-request',
-            submission_data: {
-              currentAttempts: attemptCount,
-              requestDate: new Date().toISOString()
-            },
-            status: 'pending'
-          });
+        .insert({
+          user_id: user.id,
+          course_id: courseId,
+          assignment_id: assignmentId,
+          type: 'quiz',
+          submission_data: {
+            request_type: 'additional_attempt',
+            currentAttempts: attemptCount,
+            requestDate: new Date().toISOString()
+          },
+          status: 'pending'
+        });
 
       if (error) {
         console.error('Error submitting attempt request:', error);
