@@ -186,7 +186,8 @@ const AssignmentPage = () => {
             submission_data: {
               currentAttempts: attemptCount,
               requestDate: new Date().toISOString()
-            }
+            },
+            status: 'pending'
           });
 
       if (error) {
