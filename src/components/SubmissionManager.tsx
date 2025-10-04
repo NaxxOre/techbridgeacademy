@@ -395,9 +395,15 @@ const SubmissionManager = () => {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <Card className="max-w-2xl w-full max-h-[90vh] overflow-y-auto">
             <CardHeader>
-              <CardTitle>Review Submission</CardTitle>
+              <CardTitle>
+                {selectedSubmission.requestType === 'additional_attempt' 
+                  ? 'Additional Attempt Request' 
+                  : 'Review Submission'}
+              </CardTitle>
               <CardDescription>
-                {selectedSubmission.type === 'quiz' ? 'Quiz' : 'Assignment'}: {selectedSubmission.assignmentTitle}
+                {selectedSubmission.requestType === 'additional_attempt'
+                  ? `Request for additional quiz attempts`
+                  : `${selectedSubmission.type === 'quiz' ? 'Quiz' : 'Assignment'}: ${selectedSubmission.assignmentTitle}`}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -409,71 +415,87 @@ const SubmissionManager = () => {
                 <p><strong>Submitted:</strong> {new Date(selectedSubmission.submittedAt).toLocaleString()}</p>
               </div>
 
-              <div>
-                <h4 className="font-semibold mb-2">Submission Content</h4>
-                {selectedSubmission.type === 'quiz' && selectedSubmission.answers ? (
-                  <div className="space-y-2">
-                    <div className="p-3 bg-gray-50 rounded-lg">
-                      <p className="font-medium">Quiz Score: {selectedSubmission.score}%</p>
-                      <p className="text-sm text-gray-600 mt-2">
-                        Answers: {typeof selectedSubmission.answers === 'object' ? 
-                          Object.keys(selectedSubmission.answers).length : 0} questions answered
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="p-3 bg-gray-50 rounded-lg mb-3">
-                      <p className="whitespace-pre-wrap">{selectedSubmission.content || 'No text submission'}</p>
-                    </div>
-                    {selectedSubmission.fileUrl && (
-                      <div className="p-3 bg-blue-50 rounded-lg flex items-center justify-between">
-                        <div>
-                          <p className="font-medium text-blue-900">Attached File</p>
-                          <p className="text-sm text-blue-700">{selectedSubmission.fileName}</p>
-                        </div>
-                        <Button
-                          size="sm"
-                          onClick={() => downloadFile(selectedSubmission.fileUrl!, selectedSubmission.fileName || 'assignment.zip')}
-                          className="rounded-xl"
-                        >
-                          <Download className="w-4 h-4 mr-1" />
-                          Download
-                        </Button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {selectedSubmission.type === 'quiz' && (
+              {selectedSubmission.requestType === 'additional_attempt' ? (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Score (%)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={score}
-                    onChange={(e) => setScore(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <h4 className="font-semibold mb-2">Request Details</h4>
+                  <div className="p-3 bg-yellow-50 rounded-lg space-y-2">
+                    <p className="font-medium text-yellow-900">Student is requesting additional quiz attempts</p>
+                    <p className="text-sm text-yellow-800">Current Attempts: {selectedSubmission.currentAttempts || 0}</p>
+                    <p className="text-sm text-yellow-800">Assignment: {selectedSubmission.assignmentTitle}</p>
+                    <p className="text-sm text-yellow-700 mt-2">
+                      Approving this request will grant the student one additional attempt.
+                    </p>
+                  </div>
                 </div>
-              )}
+              ) : (
+                <>
+                  <div>
+                    <h4 className="font-semibold mb-2">Submission Content</h4>
+                    {selectedSubmission.type === 'quiz' && selectedSubmission.answers ? (
+                      <div className="space-y-2">
+                        <div className="p-3 bg-gray-50 rounded-lg">
+                          <p className="font-medium">Quiz Score: {selectedSubmission.score}%</p>
+                          <p className="text-sm text-gray-600 mt-2">
+                            Answers: {typeof selectedSubmission.answers === 'object' ? 
+                              Object.keys(selectedSubmission.answers).length : 0} questions answered
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="p-3 bg-gray-50 rounded-lg mb-3">
+                          <p className="whitespace-pre-wrap">{selectedSubmission.content || 'No text submission'}</p>
+                        </div>
+                        {selectedSubmission.fileUrl && (
+                          <div className="p-3 bg-blue-50 rounded-lg flex items-center justify-between">
+                            <div>
+                              <p className="font-medium text-blue-900">Attached File</p>
+                              <p className="text-sm text-blue-700">{selectedSubmission.fileName}</p>
+                            </div>
+                            <Button
+                              size="sm"
+                              onClick={() => downloadFile(selectedSubmission.fileUrl!, selectedSubmission.fileName || 'assignment.zip')}
+                              className="rounded-xl"
+                            >
+                              <Download className="w-4 h-4 mr-1" />
+                              Download
+                            </Button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Feedback (Optional)
-                </label>
-                <Textarea
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                  placeholder="Provide feedback to the student..."
-                  className="rounded-xl"
-                  rows={4}
-                />
-              </div>
+                  {selectedSubmission.type === 'quiz' && selectedSubmission.requestType !== 'additional_attempt' && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Score (%)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={score}
+                        onChange={(e) => setScore(Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Feedback (Optional)
+                    </label>
+                    <Textarea
+                      value={feedback}
+                      onChange={(e) => setFeedback(e.target.value)}
+                      placeholder="Provide feedback to the student..."
+                      className="rounded-xl"
+                      rows={4}
+                    />
+                  </div>
+                </>
+              )}
 
               <div className="flex justify-end space-x-2">
                 <Button
@@ -493,19 +515,19 @@ const SubmissionManager = () => {
                   className="rounded-xl"
                 >
                   <XCircle className="w-4 h-4 mr-1" />
-                  Reject
+                  {selectedSubmission.requestType === 'additional_attempt' ? 'Deny Request' : 'Reject'}
                 </Button>
                 <Button
                   onClick={() => updateSubmissionStatus(
                     selectedSubmission.id, 
                     'approved', 
                     feedback,
-                    selectedSubmission.type === 'quiz' ? score : undefined
+                    selectedSubmission.type === 'quiz' && selectedSubmission.requestType !== 'additional_attempt' ? score : undefined
                   )}
                   className="bg-green-600 hover:bg-green-700 rounded-xl"
                 >
                   <CheckCircle className="w-4 h-4 mr-1" />
-                  Approve
+                  {selectedSubmission.requestType === 'additional_attempt' ? 'Grant Attempt' : 'Approve'}
                 </Button>
               </div>
             </CardContent>
