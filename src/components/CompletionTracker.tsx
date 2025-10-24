@@ -1,11 +1,10 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Trophy, Users, BookOpen, CheckCircle, Clock, Award, Gift, Filter } from 'lucide-react';
+import { Trophy, Users, BookOpen, CheckCircle, Clock, Award, Gift } from 'lucide-react';
 import { useCourseContext } from '@/contexts/CourseContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
@@ -26,21 +25,23 @@ interface UserProgress {
   hasCertificate: boolean;
 }
 
-interface Certificate {
+type DbCertificate = {
   id: string;
-  userId: string;
-  courseId: string;
-  courseName: string;
-  userName: string;
-  issueDate: string;
-  certificateUrl: string;
-  certificateFile?: string;
-}
+  user_id: string;
+  course_id: string;
+  course_name: string;
+  user_name: string;
+  issue_date: string;
+  image_path: string;
+  image_url: string | null;
+  issued_by: string | null;
+};
 
 const CompletionTracker = () => {
   const { courses } = useCourseContext();
-  const { getEnrollmentRequests } = useAuth();
+  const { getEnrollmentRequests, user } = useAuth();
   const { toast } = useToast();
+
   const [selectedCourse, setSelectedCourse] = useState<string>('all');
   const [selectedCertificateFilter, setSelectedCertificateFilter] = useState<string>('all');
   const [userProgress, setUserProgress] = useState<UserProgress[]>([]);
@@ -48,37 +49,48 @@ const CompletionTracker = () => {
   const [selectedUserProgress, setSelectedUserProgress] = useState<UserProgress | null>(null);
 
   useEffect(() => {
-    calculateUserProgress();
+    void calculateUserProgress();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courses, selectedCourse, selectedCertificateFilter]);
+
+  /** ---- helpers ---- */
+
+  const fetchAllCertificates = async (): Promise<DbCertificate[]> => {
+    const { data, error } = await supabase.from('certificates').select('*');
+    if (error) {
+      console.error('Error fetching certificates:', error);
+      return [];
+    }
+    return (data || []) as DbCertificate[];
+  };
 
   const calculateUserProgress = async () => {
     const enrollmentRequests = getEnrollmentRequests();
-    const certificates = JSON.parse(localStorage.getItem('certificates') || '[]');
-    const approvedEnrollments = enrollmentRequests.filter(req => req.status === 'approved');
-    
-    const progressData: UserProgress[] = [];
+    const approvedEnrollments = enrollmentRequests.filter((req) => req.status === 'approved');
+
+    const allCerts = await fetchAllCertificates();
+    const rows: UserProgress[] = [];
 
     for (const enrollment of approvedEnrollments) {
-      const course = courses.find(c => c.id === enrollment.courseId);
+      const course = courses.find((c) => c.id === enrollment.courseId);
       if (!course) continue;
 
-      // Apply course filter
+      // course filter
       if (selectedCourse !== 'all' && course.id !== selectedCourse) continue;
-
-      // Apply certificate filter
+      // certificate filter
       if (selectedCertificateFilter === 'certificate' && !course.certificate) continue;
       if (selectedCertificateFilter === 'non-certificate' && course.certificate) continue;
 
-      // Count total assignments and quizzes in the course
+      // total items (assignments + quizzes)
       let totalItems = 0;
-      course.modules?.forEach(module => {
-        totalItems += (module.assignments?.length || 0) + (module.quizzes?.length || 0);
+      course.modules?.forEach((m) => {
+        totalItems += (m.assignments?.length || 0) + (m.quizzes?.length || 0);
       });
 
-      // Fetch completed submissions from Supabase
-      const { data: userSubmissions, error } = await supabase
+      // approved submissions
+      const { data: subs, error } = await supabase
         .from('submissions')
-        .select('*')
+        .select('id')
         .eq('user_id', enrollment.userId)
         .eq('course_id', enrollment.courseId)
         .eq('status', 'approved');
@@ -88,16 +100,15 @@ const CompletionTracker = () => {
         continue;
       }
 
-      const completedItems = userSubmissions?.length || 0;
+      const completedItems = subs?.length || 0;
       const progress = totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0;
-      const certificateEligible = progress === 100 && course.certificate;
-      
-      // Check if certificate is already issued
-      const certificateIssued = certificates.some((cert: Certificate) => 
-        cert.userId === enrollment.userId && cert.courseId === enrollment.courseId
+      const certificateEligible = progress === 100 && !!course.certificate;
+
+      const certificateIssued = allCerts.some(
+        (c) => c.user_id === enrollment.userId && c.course_id === enrollment.courseId
       );
 
-      progressData.push({
+      rows.push({
         userId: enrollment.userId,
         userName: enrollment.userName,
         userEmail: enrollment.userEmail,
@@ -108,76 +119,82 @@ const CompletionTracker = () => {
         progress,
         certificateEligible,
         certificateIssued,
-        hasCertificate: course.certificate || false
+        hasCertificate: !!course.certificate,
       });
     }
 
-    setUserProgress(progressData);
+    setUserProgress(rows);
   };
 
-  const issueCertificate = (userProgress: UserProgress) => {
-    setSelectedUserProgress(userProgress);
+  const issueCertificate = (row: UserProgress) => {
+    setSelectedUserProgress(row);
     setUploadDialogOpen(true);
   };
 
-  const handleCertificateUpload = (file: File) => {
-    if (!selectedUserProgress) return;
+  const handleCertificateUpload = async (file: File) => {
+    if (!selectedUserProgress || !user) return;
 
-    const certificates = JSON.parse(localStorage.getItem('certificates') || '[]');
-    
-    // Create a unique filename and store file info
-    const fileExtension = file.name.split('.').pop();
-    const fileName = `certificate_${selectedUserProgress.courseName.replace(/\s+/g, '_')}_${selectedUserProgress.userName.replace(/\s+/g, '_')}.${fileExtension}`;
-    
-    // In a real app, you'd upload to a server. For now, we'll create a data URL
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const newCertificate = {
-        id: `cert_${Date.now()}_${selectedUserProgress.userId}_${selectedUserProgress.courseId}`,
-        userId: selectedUserProgress.userId,
-        courseId: selectedUserProgress.courseId,
-        courseName: selectedUserProgress.courseName,
-        userName: selectedUserProgress.userName,
-        issueDate: new Date().toISOString(),
-        certificateUrl: e.target?.result as string // Store the data URL directly as certificateUrl
-      };
+    try {
+      // 1) Upload to Storage (bucket: certificates)
+      const ext = file.name.split('.').pop() || 'png';
+      const path = `${selectedUserProgress.userId}/${selectedUserProgress.courseId}/certificate.${ext}`;
 
-      certificates.push(newCertificate);
-      
-      try {
-        localStorage.setItem('certificates', JSON.stringify(certificates));
-        
-        toast({
-          title: "Certificate Issued!",
-          description: `Certificate has been issued to ${selectedUserProgress.userName} for completing ${selectedUserProgress.courseName}.`
+      // upsert behavior
+      await supabase.storage.from('certificates').remove([path]).catch(() => {});
+      const { error: uploadErr } = await supabase.storage
+        .from('certificates')
+        .upload(path, file, {
+          upsert: true,
+          contentType: file.type || 'image/png',
+          cacheControl: '3600',
         });
+      if (uploadErr) throw uploadErr;
 
-        // Refresh the progress data
-        calculateUserProgress();
-        setSelectedUserProgress(null);
-      } catch (error) {
-        console.error('Error saving certificate:', error);
-        toast({
-          title: "Storage Error",
-          description: "Failed to save certificate. Please try with a smaller file.",
-          variant: "destructive"
-        });
-      }
-    };
-    
-    reader.readAsDataURL(file);
+      // 2) Public URL (use createSignedUrl if bucket is private)
+      const { data: pub } = supabase.storage.from('certificates').getPublicUrl(path);
+      const imageUrl = pub.publicUrl;
+
+      // 3) Insert certificate row (unique per user+course)
+      const { error: insertErr } = await supabase.from('certificates').insert({
+        user_id: selectedUserProgress.userId,
+        course_id: selectedUserProgress.courseId,
+        course_name: selectedUserProgress.courseName,
+        user_name: selectedUserProgress.userName,
+        image_path: path,
+        image_url: imageUrl,
+        issued_by: user.id,
+      });
+      if (insertErr) throw insertErr;
+
+      toast({
+        title: 'Certificate Issued!',
+        description: `Issued to ${selectedUserProgress.userName} for ${selectedUserProgress.courseName}.`,
+      });
+
+      setUploadDialogOpen(false);
+      setSelectedUserProgress(null);
+      await calculateUserProgress();
+    } catch (e: any) {
+      console.error(e);
+      toast({
+        title: 'Issue failed',
+        description: e.message || 'Unable to issue certificate right now.',
+        variant: 'destructive',
+      });
+    }
   };
 
-  const filteredProgress = userProgress;
+  /** ---- UI helpers ---- */
 
   const stats = {
     totalEnrolled: userProgress.length,
-    completedCourses: userProgress.filter(p => p.progress === 100).length,
-    certificatesEligible: userProgress.filter(p => p.certificateEligible && !p.certificateIssued).length,
-    certificatesIssued: userProgress.filter(p => p.certificateIssued).length,
-    averageProgress: userProgress.length > 0 
-      ? Math.round(userProgress.reduce((sum, p) => sum + p.progress, 0) / userProgress.length)
-      : 0
+    completedCourses: userProgress.filter((p) => p.progress === 100).length,
+    certificatesEligible: userProgress.filter((p) => p.certificateEligible && !p.certificateIssued).length,
+    certificatesIssued: userProgress.filter((p) => p.certificateIssued).length,
+    averageProgress:
+      userProgress.length > 0
+        ? Math.round(userProgress.reduce((sum, p) => sum + p.progress, 0) / userProgress.length)
+        : 0,
   };
 
   const getProgressColor = (progress: number) => {
@@ -187,6 +204,8 @@ const CompletionTracker = () => {
     return 'bg-gray-100 text-gray-800';
   };
 
+  const filtered = userProgress; // already filtered during calculation
+
   return (
     <div className="space-y-6">
       <Card className="border-0 shadow-lg rounded-2xl">
@@ -194,68 +213,15 @@ const CompletionTracker = () => {
           <CardTitle className="text-xl font-bold text-gray-900">Course Completion Tracker</CardTitle>
           <CardDescription>Monitor student progress and issue certificates</CardDescription>
         </CardHeader>
+
         <CardContent>
-          {/* Stats Cards */}
+          {/* Stats */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
-            <Card className="border border-gray-200 rounded-xl">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-600">Total Enrolled</p>
-                    <p className="text-2xl font-bold text-gray-900">{stats.totalEnrolled}</p>
-                  </div>
-                  <Users className="w-8 h-8 text-blue-600" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border border-gray-200 rounded-xl">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-600">Completed</p>
-                    <p className="text-2xl font-bold text-gray-900">{stats.completedCourses}</p>
-                  </div>
-                  <CheckCircle className="w-8 h-8 text-green-600" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border border-gray-200 rounded-xl">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-600">Pending Certificates</p>
-                    <p className="text-2xl font-bold text-gray-900">{stats.certificatesEligible}</p>
-                  </div>
-                  <Award className="w-8 h-8 text-orange-600" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border border-gray-200 rounded-xl">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-600">Certificates Issued</p>
-                    <p className="text-2xl font-bold text-gray-900">{stats.certificatesIssued}</p>
-                  </div>
-                  <Gift className="w-8 h-8 text-purple-600" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="border border-gray-200 rounded-xl">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-600">Avg Progress</p>
-                    <p className="text-2xl font-bold text-gray-900">{stats.averageProgress}%</p>
-                  </div>
-                  <Trophy className="w-8 h-8 text-yellow-600" />
-                </div>
-              </CardContent>
-            </Card>
+            <StatCard title="Total Enrolled" value={stats.totalEnrolled} icon={<Users className="w-8 h-8 text-blue-600" />} />
+            <StatCard title="Completed" value={stats.completedCourses} icon={<CheckCircle className="w-8 h-8 text-green-600" />} />
+            <StatCard title="Pending Certificates" value={stats.certificatesEligible} icon={<Award className="w-8 h-8 text-orange-600" />} />
+            <StatCard title="Certificates Issued" value={stats.certificatesIssued} icon={<Gift className="w-8 h-8 text-purple-600" />} />
+            <StatCard title="Avg Progress" value={`${stats.averageProgress}%`} icon={<Trophy className="w-8 h-8 text-yellow-600" />} />
           </div>
 
           {/* Filters */}
@@ -267,16 +233,10 @@ const CompletionTracker = () => {
                   <SelectValue placeholder="Select a course" />
                 </SelectTrigger>
                 <SelectContent className="bg-white border border-gray-300 rounded-xl shadow-lg z-[1000] max-h-[300px] overflow-y-auto">
-                  <SelectItem value="all" className="text-gray-900 hover:bg-gray-100 focus:bg-gray-100 cursor-pointer py-2 px-3">
-                    All Courses
-                  </SelectItem>
-                  {courses.map((course) => (
-                    <SelectItem 
-                      key={course.id} 
-                      value={course.id} 
-                      className="text-gray-900 hover:bg-gray-100 focus:bg-gray-100 cursor-pointer py-2 px-3"
-                    >
-                      {course.title}
+                  <SelectItem value="all">All Courses</SelectItem>
+                  {courses.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.title}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -290,54 +250,46 @@ const CompletionTracker = () => {
                   <SelectValue placeholder="Select certificate type" />
                 </SelectTrigger>
                 <SelectContent className="bg-white border border-gray-300 rounded-xl shadow-lg z-[1000]">
-                  <SelectItem value="all" className="text-gray-900 hover:bg-gray-100 focus:bg-gray-100 cursor-pointer py-2 px-3">
-                    All Courses
-                  </SelectItem>
-                  <SelectItem value="certificate" className="text-gray-900 hover:bg-gray-100 focus:bg-gray-100 cursor-pointer py-2 px-3">
-                    Certificate Courses
-                  </SelectItem>
-                  <SelectItem value="non-certificate" className="text-gray-900 hover:bg-gray-100 focus:bg-gray-100 cursor-pointer py-2 px-3">
-                    Non-Certificate Courses
-                  </SelectItem>
+                  <SelectItem value="all">All Courses</SelectItem>
+                  <SelectItem value="certificate">Certificate Courses</SelectItem>
+                  <SelectItem value="non-certificate">Non-Certificate Courses</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
-          {/* Progress Table */}
+          {/* Table */}
           <div className="space-y-4">
-            {filteredProgress.length === 0 ? (
+            {filtered.length === 0 ? (
               <div className="text-center py-8">
                 <BookOpen className="w-12 h-12 text-gray-400 mx-auto mb-4" />
                 <p className="text-gray-500">No enrollment data found.</p>
               </div>
             ) : (
-              filteredProgress.map((progress, index) => (
-                <Card key={index} className="border border-gray-200 rounded-xl">
+              filtered.map((p) => (
+                <Card key={`${p.userId}-${p.courseId}`} className="border border-gray-200 rounded-xl">
                   <CardContent className="p-4">
                     <div className="flex flex-col md:flex-row md:items-center justify-between space-y-3 md:space-y-0">
                       <div className="flex-1">
-                        <div className="flex items-center space-x-3 mb-2">
-                          <div>
-                            <h4 className="font-semibold text-gray-900">{progress.userName}</h4>
-                            <p className="text-sm text-gray-600">{progress.userEmail}</p>
-                          </div>
-                        </div>
-                        
                         <div className="mb-2">
-                          <p className="text-sm font-medium text-gray-700 mb-1">{progress.courseName}</p>
+                          <h4 className="font-semibold text-gray-900">{p.userName}</h4>
+                          <p className="text-sm text-gray-600">{p.userEmail}</p>
+                        </div>
+
+                        <div className="mb-2">
+                          <p className="text-sm font-medium text-gray-700 mb-1">{p.courseName}</p>
                           <div className="flex items-center space-x-2">
-                            <Progress value={progress.progress} className="flex-1 h-2" />
-                            <span className="text-sm font-medium text-gray-600 min-w-[3rem]">
-                              {progress.progress}%
-                            </span>
+                            <Progress value={p.progress} className="flex-1 h-2" />
+                            <span className="text-sm font-medium text-gray-600 min-w-[3rem]">{p.progress}%</span>
                           </div>
                         </div>
-                        
+
                         <div className="flex items-center space-x-4 text-sm text-gray-600">
-                          <span>{progress.completedItems}/{progress.totalItems} items completed</span>
-                          <Badge className={progress.hasCertificate ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}>
-                            {progress.hasCertificate ? (
+                          <span>
+                            {p.completedItems}/{p.totalItems} items completed
+                          </span>
+                          <Badge className={p.hasCertificate ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}>
+                            {p.hasCertificate ? (
                               <>
                                 <Award className="w-3 h-3 mr-1" />
                                 Certificate Available
@@ -348,10 +300,10 @@ const CompletionTracker = () => {
                           </Badge>
                         </div>
                       </div>
-                      
+
                       <div className="flex flex-col items-end space-y-2">
-                        <Badge className={getProgressColor(progress.progress)}>
-                          {progress.progress === 100 ? (
+                        <Badge className={getProgressColor(p.progress)}>
+                          {p.progress === 100 ? (
                             <>
                               <CheckCircle className="w-3 h-3 mr-1" />
                               Completed
@@ -363,29 +315,23 @@ const CompletionTracker = () => {
                             </>
                           )}
                         </Badge>
-                        
-                        {progress.progress === 100 && progress.hasCertificate && !progress.certificateIssued && (
-                          <Button
-                            size="sm"
-                            onClick={() => issueCertificate(progress)}
-                            className="bg-purple-600 hover:bg-purple-700"
-                          >
+
+                        {p.progress === 100 && p.hasCertificate && !p.certificateIssued && (
+                          <Button size="sm" className="bg-purple-600 hover:bg-purple-700" onClick={() => issueCertificate(p)}>
                             <Gift className="w-4 h-4 mr-1" />
                             Issue Certificate
                           </Button>
                         )}
-                        
-                        {progress.certificateIssued && (
+
+                        {p.certificateIssued && (
                           <Badge className="bg-purple-100 text-purple-800">
                             <Award className="w-3 h-3 mr-1" />
                             Certificate Issued
                           </Badge>
                         )}
 
-                        {progress.progress === 100 && !progress.hasCertificate && (
-                          <Badge className="bg-green-100 text-green-800">
-                            🎉 Course Completed!
-                          </Badge>
+                        {p.progress === 100 && !p.hasCertificate && (
+                          <Badge className="bg-green-100 text-green-800">🎉 Course Completed!</Badge>
                         )}
                       </div>
                     </div>
@@ -397,7 +343,6 @@ const CompletionTracker = () => {
         </CardContent>
       </Card>
 
-      {/* Certificate Upload Dialog */}
       <CertificateUploadDialog
         isOpen={uploadDialogOpen}
         onClose={() => {
@@ -411,5 +356,19 @@ const CompletionTracker = () => {
     </div>
   );
 };
+
+const StatCard = ({ title, value, icon }: { title: string; value: number | string; icon: React.ReactNode }) => (
+  <Card className="border border-gray-200 rounded-xl">
+    <CardContent className="p-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm text-gray-600">{title}</p>
+          <p className="text-2xl font-bold text-gray-900">{value}</p>
+        </div>
+        {icon}
+      </div>
+    </CardContent>
+  </Card>
+);
 
 export default CompletionTracker;

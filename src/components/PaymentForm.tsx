@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,13 +10,12 @@ import { supabase } from '@/integrations/supabase/client';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-// Interface definitions
 interface PaymentFormProps {
   isOpen: boolean;
   onClose: () => void;
   courseId: string;
   courseTitle: string;
-  coursePrice: string;
+  coursePrice: string; // e.g. "100,000 mmk"
 }
 
 interface QRCode {
@@ -24,16 +23,21 @@ interface QRCode {
   image_url: string;
   description?: string;
 }
-
+interface BankDetail {
+  bank_name: string;
+  account_name: string;
+  account_number: string;
+}
 interface PaymentSettings {
   qr_code_image_url?: string;
   qr_codes?: QRCode[];
+  banks?: BankDetail[];
+  // legacy single bank (optional)
   bank_account?: string;
   bank_name?: string;
   account_name?: string;
   instructions?: string;
 }
-
 interface PaymentField {
   id: string;
   field_name: string;
@@ -50,24 +54,57 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
   const [studentPhone, setStudentPhone] = useState('');
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
   const [paymentProofPreview, setPaymentProofPreview] = useState<string>('');
+
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({});
   const [paymentFields, setPaymentFields] = useState<PaymentField[]>([]);
   const [additionalData, setAdditionalData] = useState<Record<string, any>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Coupon state
+  const [couponCode, setCouponCode] = useState('');
+  const [couponInfo, setCouponInfo] = useState<null | { code: string; type: 'percent' | 'amount'; value: number }>(null);
+  const [priceNumber, setPriceNumber] = useState<number>(0);
+  const [finalPrice, setFinalPrice] = useState<number>(0);
+
   const { user } = useAuth();
   const { toast } = useToast();
 
-  // Load payment settings and user data
-  useEffect(() => {
-    if (isOpen) {
-      loadPaymentSettings();
-      loadPaymentFields();
+  // Helper: legacy-style row
+  const Row = ({
+    label,
+    value,
+    onCopy,
+  }: { label: string; value?: string; onCopy: (t: string) => void }) => {
+    if (!value) return null;
+    return (
+      <div className="flex items-center justify-between py-1">
+        <span className="text-sm">{label}</span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-sm">{value}</span>
+          <Button variant="ghost" size="sm" onClick={() => onCopy(value)}>
+            <Copy className="w-4 h-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  };
 
-      // Pre-fill user information if available
-      if (user) {
-        setStudentName(user.name || '');
-        setStudentEmail(user.email || '');
-      }
+  // Parse course price to number when opening
+  useEffect(() => {
+    if (!isOpen) return;
+    const n = Number(String(coursePrice).replace(/[^\d.]/g, '')) || 0;
+    setPriceNumber(n);
+    setFinalPrice(n);
+  }, [isOpen, coursePrice]);
+
+  // Load settings/fields & prefill user
+  useEffect(() => {
+    if (!isOpen) return;
+    loadPaymentSettings();
+    loadPaymentFields();
+    if (user) {
+      setStudentName(user.name || '');
+      setStudentEmail(user.email || '');
     }
   }, [isOpen, user]);
 
@@ -78,18 +115,16 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-
     if (error) {
-      console.error('Error loading payment settings:', error);
+      console.error('loadPaymentSettings:', error);
       return;
     }
-
     if (data) {
-      const settings: PaymentSettings = {
+      setPaymentSettings({
         ...data,
-        qr_codes: Array.isArray(data.qr_codes) ? (data.qr_codes as unknown as QRCode[]) : []
-      };
-      setPaymentSettings(settings);
+        qr_codes: Array.isArray(data.qr_codes) ? (data.qr_codes as QRCode[]) : [],
+        banks: Array.isArray(data.banks) ? (data.banks as BankDetail[]) : [],
+      });
     }
   };
 
@@ -98,68 +133,107 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
       .from('payment_fields')
       .select('*')
       .order('field_order', { ascending: true });
-
     if (error) {
-      console.error('Error loading payment fields:', error);
+      console.error('loadPaymentFields:', error);
       return;
     }
-
     setPaymentFields((data as PaymentField[]) || []);
   };
 
-  // Handle payment proof file selection
   const handlePaymentProofChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
       setPaymentProof(file);
-      
-      // Create preview
       const reader = new FileReader();
-      reader.onload = (e) => {
-        setPaymentProofPreview(e.target?.result as string);
-      };
+      reader.onload = (e) => setPaymentProofPreview(e.target?.result as string);
       reader.readAsDataURL(file);
     }
   };
 
-  // Handle additional file uploads
   const handleAdditionalFileChange = (fieldName: string, file: File | null) => {
-    setAdditionalData(prev => ({
-      ...prev,
-      [fieldName]: file
-    }));
+    setAdditionalData(prev => ({ ...prev, [fieldName]: file }));
   };
 
-  // Copy bank account details to clipboard
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
-    toast({
-      title: "Copied!",
-      description: "Bank details copied to clipboard.",
-    });
+    toast({ title: 'Copied!', description: 'Copied to clipboard.' });
   };
 
-  // Handle form submission
+  const formatMMK = (n: number) => `${Intl.NumberFormat('en-US').format(Math.max(0, Math.round(n)))} mmk`;
+
+  const computeFinal = (base: number, c?: { type: 'percent' | 'amount'; value: number } | null) => {
+    if (!c) return base;
+    if (c.type === 'percent') {
+      const pct = Math.max(0, Math.min(100, c.value));
+      return base * (1 - pct / 100);
+    }
+    return Math.max(0, base - c.value);
+  };
+
+  const applyCoupon = async () => {
+    if (!couponCode.trim()) {
+      setCouponInfo(null);
+      setFinalPrice(priceNumber);
+      return;
+    }
+    const codeUpper = couponCode.trim().toUpperCase();
+
+    const { data, error } = await supabase
+      .from('coupons')
+      .select('*')
+      .eq('code', codeUpper)
+      .eq('active', true)
+      .maybeSingle();
+
+    if (error || !data) {
+      setCouponInfo(null);
+      setFinalPrice(priceNumber);
+      toast({ title: 'Invalid coupon', description: 'Coupon not found or inactive.', variant: 'destructive' });
+      return;
+    }
+
+    const now = new Date();
+    if (data.valid_from && new Date(data.valid_from) > now) {
+      toast({ title: 'Not started', description: 'This coupon is not active yet.', variant: 'destructive' });
+      setCouponInfo(null); setFinalPrice(priceNumber); return;
+    }
+    if (data.valid_to && new Date(data.valid_to) < now) {
+      toast({ title: 'Expired', description: 'This coupon has expired.', variant: 'destructive' });
+      setCouponInfo(null); setFinalPrice(priceNumber); return;
+    }
+    if (data.max_uses !== null && data.max_uses !== undefined && data.used_count >= data.max_uses) {
+      toast({ title: 'Limit reached', description: 'This coupon has been fully used.', variant: 'destructive' });
+      setCouponInfo(null); setFinalPrice(priceNumber); return;
+    }
+    if (data.scope === 'course' && data.course_id && data.course_id !== courseId) {
+      toast({ title: 'Wrong course', description: 'This coupon is for a different course.', variant: 'destructive' });
+      setCouponInfo(null); setFinalPrice(priceNumber); return;
+    }
+
+    const applied = { code: data.code, type: data.type as 'percent' | 'amount', value: Number(data.value) };
+    setCouponInfo(applied);
+    setFinalPrice(computeFinal(priceNumber, applied));
+    toast({ title: 'Coupon applied', description: `New total: ${formatMMK(computeFinal(priceNumber, applied))}` });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Validate required fields
     if (!studentName || !studentEmail || !paymentProof) {
       toast({
-        title: "Missing Information",
-        description: "Please fill all required fields and upload payment proof.",
-        variant: "destructive",
+        title: 'Missing Information',
+        description: 'Please fill all required fields and upload payment proof.',
+        variant: 'destructive'
       });
       return;
     }
 
-    // Validate additional required fields
     for (const field of paymentFields) {
       if (field.is_required && !additionalData[field.field_name]) {
         toast({
-          title: "Missing Information",
+          title: 'Missing Information',
           description: `Please fill the required field: ${field.field_label}`,
-          variant: "destructive",
+          variant: 'destructive'
         });
         return;
       }
@@ -168,119 +242,72 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     setIsSubmitting(true);
 
     try {
-      // Upload payment proof
+      // Upload proof
       const fileExt = paymentProof.name.split('.').pop();
       const fileName = `payment-proof-${Date.now()}.${fileExt}`;
-      
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('payment-proofs')
-        .upload(fileName, paymentProof);
-
+      const { error: uploadError } = await supabase.storage.from('payment-proofs').upload(fileName, paymentProof);
       if (uploadError) {
-        console.error('Error uploading payment proof:', uploadError);
-        toast({
-          title: "Upload Error",
-          description: "Failed to upload payment proof.",
-          variant: "destructive",
-        });
+        console.error('uploadError:', uploadError);
+        toast({ title: 'Upload Error', description: 'Failed to upload payment proof.', variant: 'destructive' });
         return;
       }
+      const { data: urlData } = supabase.storage.from('payment-proofs').getPublicUrl(fileName);
 
-      const { data: urlData } = supabase.storage
-        .from('payment-proofs')
-        .getPublicUrl(fileName);
-
-      // Process additional files
-      const processedAdditionalData: Record<string, any> = {};
+      // Upload additional files
+      const processed: Record<string, any> = {};
       for (const [key, value] of Object.entries(additionalData)) {
         if (value instanceof File) {
-          // Upload file
-          const fileExt = value.name.split('.').pop();
-          const fileName = `additional-${key}-${Date.now()}.${fileExt}`;
-          
-          const { data: fileUploadData, error: fileUploadError } = await supabase.storage
-            .from('payment-proofs')
-            .upload(fileName, value);
-
-          if (fileUploadError) {
-            console.error('Error uploading additional file:', fileUploadError);
-            processedAdditionalData[key] = 'Upload failed';
-          } else {
-            const { data: fileUrlData } = supabase.storage
-              .from('payment-proofs')
-              .getPublicUrl(fileName);
-            processedAdditionalData[key] = fileUrlData.publicUrl;
-          }
+          const ext2 = value.name.split('.').pop();
+          const fn = `additional-${key}-${Date.now()}.${ext2}`;
+          const { error: up2 } = await supabase.storage.from('payment-proofs').upload(fn, value);
+          if (up2) processed[key] = 'Upload failed';
+          else processed[key] = supabase.storage.from('payment-proofs').getPublicUrl(fn).data.publicUrl;
         } else {
-          processedAdditionalData[key] = value;
+          processed[key] = value;
         }
       }
 
-      // Create payment order in Supabase
-      const { error: orderError } = await supabase
-        .from('payment_orders')
-        .insert([{
-          course_id: courseId,
-          course_title: courseTitle,
-          course_price: coursePrice,
-          student_name: studentName,
-          student_email: studentEmail,
-          student_phone: studentPhone,
-          payment_proof_url: urlData.publicUrl,
-          additional_data: processedAdditionalData,
-          status: 'pending'
-        }]);
+      // Insert order (save coupon + final)
+      const { error: orderErr } = await supabase.from('payment_orders').insert([{
+        course_id: courseId,
+        course_title: courseTitle,
+        course_price: coursePrice,
+        student_name: studentName,
+        student_email: studentEmail,
+        student_phone: studentPhone,
+        payment_proof_url: urlData.publicUrl,
+        additional_data: {
+          ...processed,
+          coupon_code: couponInfo?.code || null,
+          final_price: finalPrice,
+        },
+        // If you added physical columns in payment_orders, these will fill them too.
+        coupon_code: couponInfo?.code || null,
+        final_price: finalPrice,
+        status: 'pending',
+      }]);
 
-      if (orderError) {
-        console.error('Error creating payment order:', orderError);
-        toast({
-          title: "Submission Error",
-          description: "Failed to submit payment order.",
-          variant: "destructive",
-        });
+      if (orderErr) {
+        console.error('orderErr:', orderErr);
+        toast({ title: 'Submission Error', description: 'Failed to submit payment order.', variant: 'destructive' });
         return;
       }
 
-      // Request enrollment
-      const { error: enrollmentError } = await supabase
-        .from('enrollment_requests')
-        .insert([{
-          user_id: user?.id || crypto.randomUUID(),
-          course_id: courseId,
-          course_title: courseTitle,
-          user_name: studentName,
-          user_email: studentEmail,
-          status: 'pending'
-        }]);
+      // Best-effort enrollment request
+      await supabase.from('enrollment_requests').insert([{
+        user_id: user?.id || crypto.randomUUID(),
+        course_id: courseId,
+        course_title: courseTitle,
+        user_name: studentName,
+        user_email: studentEmail,
+        status: 'pending',
+      }]);
 
-      if (enrollmentError) {
-        console.error('Error creating enrollment request:', enrollmentError);
-      }
-
-      toast({
-        title: "Payment Submitted",
-        description: "Your payment has been submitted for review. You will be notified once it's approved.",
-      });
-
-      // Reset form
-      setStudentName('');
-      setStudentEmail('');
-      setStudentPhone('');
-      setPaymentProof(null);
-      setPaymentProofPreview('');
-      setAdditionalData({});
-      
-      // Add a small delay to show "Payment Under Review" state
-      setTimeout(() => {
-        onClose();
-      }, 1500);
+      toast({ title: 'Payment Submitted', description: 'Your payment has been submitted for review.' });
+      setTimeout(() => onClose(), 1200);
     } catch (error) {
-      console.error('Error submitting payment:', error);
-      toast({
-        title: "Submission Error",
-        description: "Failed to submit payment. Please try again.",
-        variant: "destructive",
-      });
+      console.error(error);
+      toast({ title: 'Submission Error', description: 'Failed to submit payment. Please try again.', variant: 'destructive' });
     } finally {
       setIsSubmitting(false);
     }
@@ -289,151 +316,143 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Payment for {courseTitle}</DialogTitle>
-        </DialogHeader>
+        <DialogHeader><DialogTitle>Payment for {courseTitle}</DialogTitle></DialogHeader>
 
         <div className="space-y-6">
-          {/* Course Information */}
+          {/* Course info */}
           <div className="bg-muted p-4 rounded-lg">
             <h3 className="font-semibold text-lg">{courseTitle}</h3>
             <p className="text-xl font-bold text-primary">{coursePrice}</p>
           </div>
 
-          {/* Payment Instructions */}
+          {/* Instructions */}
           {paymentSettings.instructions && (
             <div className="bg-blue-50 dark:bg-blue-950 p-4 rounded-lg">
-              <h4 className="font-medium mb-2">Payment Instructions:</h4>
+              <h4 className="font-medium mb-2">Payment Instructions</h4>
               <p className="text-sm whitespace-pre-wrap">{paymentSettings.instructions}</p>
             </div>
           )}
 
-          {/* QR Codes */}
+          {/* Single (legacy) QR */}
           {paymentSettings.qr_code_image_url && (
             <div className="text-center">
-              <h4 className="font-medium mb-2">Scan QR Code to Pay:</h4>
+              <h4 className="font-medium mb-2">Scan QR Code to Pay</h4>
               <img
                 src={paymentSettings.qr_code_image_url}
                 alt="Payment QR Code"
-                className="mx-auto max-w-xs border rounded-lg"
+                className="mx-auto max-w-[320px] w-full border rounded-lg"
               />
             </div>
           )}
 
-          {/* Multiple QR Codes */}
+          {/* Multiple QR — fixed size & responsive */}
           {paymentSettings.qr_codes && paymentSettings.qr_codes.length > 0 && (
             <div className="space-y-4">
-              <h4 className="font-medium text-center">Choose Payment Method:</h4>
+              <h4 className="font-medium text-center">Choose Payment Method</h4>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {paymentSettings.qr_codes.map((qr, index) => (
-                  <div key={index} className="text-center p-4 border rounded-lg">
-                    <h5 className="font-medium mb-2">{qr.name}</h5>
-                    {qr.description && (
-                      <p className="text-sm text-muted-foreground mb-2">{qr.description}</p>
-                    )}
-                    <img
-                      src={qr.image_url}
-                      alt={qr.name}
-                      className="mx-auto max-w-xs border rounded-lg"
-                    />
+                {paymentSettings.qr_codes.map((qr, i) => (
+                  <div key={i} className="p-4 border rounded-lg text-center">
+                    <div className="mb-2">
+                      <div className="font-medium">{qr.name}</div>
+                      {qr.description && (
+                        <div className="text-sm text-muted-foreground">{qr.description}</div>
+                      )}
+                    </div>
+                    <div className="mx-auto w-full max-w-[320px] aspect-square">
+                      <img
+                        src={qr.image_url}
+                        alt={qr.name}
+                        className="w-full h-full object-contain border rounded"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Bank Details */}
-          {(paymentSettings.bank_account || paymentSettings.bank_name || paymentSettings.account_name) && (
+          {/* Multiple Banks — styled like legacy */}
+          {paymentSettings.banks && paymentSettings.banks.length > 0 && (
             <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg">
-              <h4 className="font-medium mb-3">Bank Transfer Details:</h4>
-              <div className="space-y-2">
-                {paymentSettings.bank_name && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-sm">Bank Name:</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm">{paymentSettings.bank_name}</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => copyToClipboard(paymentSettings.bank_name!)}
-                      >
-                        <Copy className="w-4 h-4" />
-                      </Button>
-                    </div>
+              <h4 className="font-medium mb-3">Bank Transfer Details</h4>
+
+              <div className="space-y-3">
+                {paymentSettings.banks.map((b, i) => (
+                  <div key={`${b.bank_name}-${i}`} className="rounded-md border bg-muted/40 p-3">
+                    <div className="font-medium mb-1">{b.bank_name}</div>
+                    <Row label="Account Name:" value={b.account_name} onCopy={copyToClipboard} />
+                    <Row label="Account No:" value={b.account_number} onCopy={copyToClipboard} />
                   </div>
-                )}
-                {paymentSettings.account_name && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-sm">Account Name:</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm">{paymentSettings.account_name}</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => copyToClipboard(paymentSettings.account_name!)}
-                      >
-                        <Copy className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {paymentSettings.bank_account && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-sm">Account Number:</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm">{paymentSettings.bank_account}</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => copyToClipboard(paymentSettings.bank_account!)}
-                      >
-                        <Copy className="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                ))}
               </div>
             </div>
           )}
 
-          {/* Student Information Form */}
+          {/* Legacy bank (if present) */}
+          {(paymentSettings.bank_name || paymentSettings.account_name || paymentSettings.bank_account) && (
+            <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg">
+              <h4 className="font-medium mb-3">Bank Transfer (Legacy)</h4>
+              <div className="space-y-2">
+                <Row label="Bank:" value={paymentSettings.bank_name} onCopy={copyToClipboard} />
+                <Row label="Account Name:" value={paymentSettings.account_name} onCopy={copyToClipboard} />
+                <Row label="Account Number:" value={paymentSettings.bank_account} onCopy={copyToClipboard} />
+              </div>
+            </div>
+          )}
+
+          {/* Coupon + totals */}
+          <div className="rounded-lg border p-4">
+            <div className="flex flex-col gap-3 md:flex-row md:items-end md:gap-3">
+              <div className="flex-1">
+                <Label htmlFor="coupon">Coupon Code</Label>
+                <Input
+                  id="coupon"
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value)}
+                  placeholder="Enter code (optional)"
+                />
+              </div>
+              <Button type="button" onClick={applyCoupon} className="md:w-40">Apply</Button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-muted rounded-md p-3">
+                <div className="text-xs text-muted-foreground">Course Price</div>
+                <div className="text-lg font-semibold">{formatMMK(priceNumber)}</div>
+              </div>
+              <div className="bg-muted rounded-md p-3">
+                <div className="text-xs text-muted-foreground">Discount</div>
+                <div className="text-lg font-semibold">
+                  {couponInfo
+                    ? (couponInfo.type === 'percent' ? `-${couponInfo.value}%` : `-${formatMMK(couponInfo.value)}`)
+                    : '—'}
+                </div>
+              </div>
+              <div className="bg-green-50 dark:bg-green-900/30 rounded-md p-3">
+                <div className="text-xs text-muted-foreground">Total</div>
+                <div className="text-xl font-bold text-green-700 dark:text-green-200">
+                  {formatMMK(finalPrice)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <Label htmlFor="student-name">Full Name *</Label>
-              <Input
-                id="student-name"
-                type="text"
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-                placeholder="Enter your full name"
-                required
-              />
+              <Input id="student-name" value={studentName} onChange={e => setStudentName(e.target.value)} required />
             </div>
-
             <div>
               <Label htmlFor="student-email">Email Address *</Label>
-              <Input
-                id="student-email"
-                type="email"
-                value={studentEmail}
-                onChange={(e) => setStudentEmail(e.target.value)}
-                placeholder="Enter your email"
-                required
-              />
+              <Input id="student-email" type="email" value={studentEmail} onChange={e => setStudentEmail(e.target.value)} required />
             </div>
-
             <div>
               <Label htmlFor="student-phone">Phone Number</Label>
-              <Input
-                id="student-phone"
-                type="tel"
-                value={studentPhone}
-                onChange={(e) => setStudentPhone(e.target.value)}
-                placeholder="Enter your phone number"
-              />
+              <Input id="student-phone" value={studentPhone} onChange={e => setStudentPhone(e.target.value)} />
             </div>
 
-            {/* Dynamic Fields */}
+            {/* Dynamic custom fields */}
             {paymentFields.map((field) => (
               <div key={field.id}>
                 <Label htmlFor={field.field_name}>
@@ -442,13 +461,8 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
                 {field.field_type === 'text' && (
                   <Input
                     id={field.field_name}
-                    type="text"
                     value={additionalData[field.field_name] || ''}
-                    onChange={(e) => setAdditionalData(prev => ({
-                      ...prev,
-                      [field.field_name]: e.target.value
-                    }))}
-                    placeholder={`Enter ${field.field_label.toLowerCase()}`}
+                    onChange={(e) => setAdditionalData(prev => ({ ...prev, [field.field_name]: e.target.value }))}
                     required={field.is_required}
                   />
                 )}
@@ -456,29 +470,21 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
                   <Input
                     id={field.field_name}
                     type="file"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      handleAdditionalFileChange(field.field_name, file || null);
-                    }}
+                    onChange={(e) => handleAdditionalFileChange(field.field_name, e.target.files?.[0] || null)}
                     required={field.is_required}
                   />
                 )}
                 {field.field_type === 'select' && field.field_options && (
                   <Select
                     value={additionalData[field.field_name] || ''}
-                    onValueChange={(value) => setAdditionalData(prev => ({
-                      ...prev,
-                      [field.field_name]: value
-                    }))}
+                    onValueChange={(value) => setAdditionalData(prev => ({ ...prev, [field.field_name]: value }))}
                   >
                     <SelectTrigger>
                       <SelectValue placeholder={`Select ${field.field_label.toLowerCase()}`} />
                     </SelectTrigger>
                     <SelectContent>
                       {field.field_options.map((option) => (
-                        <SelectItem key={option} value={option}>
-                          {option}
-                        </SelectItem>
+                        <SelectItem key={option} value={option}>{option}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -487,11 +493,8 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
                   <div className="flex items-center space-x-2">
                     <Checkbox
                       id={field.field_name}
-                      checked={additionalData[field.field_name] || false}
-                      onCheckedChange={(checked) => setAdditionalData(prev => ({
-                        ...prev,
-                        [field.field_name]: checked
-                      }))}
+                      checked={!!additionalData[field.field_name]}
+                      onCheckedChange={(checked) => setAdditionalData(prev => ({ ...prev, [field.field_name]: !!checked }))}
                       required={field.is_required}
                     />
                     <Label htmlFor={field.field_name}>{field.field_label}</Label>
@@ -502,43 +505,20 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
 
             <div>
               <Label htmlFor="payment-proof">Payment Proof *</Label>
-              <Input
-                id="payment-proof"
-                type="file"
-                accept="image/*"
-                onChange={handlePaymentProofChange}
-                required
-              />
+              <Input id="payment-proof" type="file" accept="image/*" onChange={handlePaymentProofChange} required />
               {paymentProofPreview && (
                 <div className="mt-2">
-                  <img
-                    src={paymentProofPreview}
-                    alt="Payment Proof Preview"
-                    className="max-w-xs border rounded-lg"
-                  />
+                  <img src={paymentProofPreview} alt="Payment Proof Preview" className="max-w-xs border rounded-lg" />
                 </div>
               )}
             </div>
 
-            <div className="flex space-x-2 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onClose}
-                className="flex-1"
-                disabled={isSubmitting}
-              >
+            <div className="flex gap-2 pt-4">
+              <Button type="button" variant="outline" className="flex-1" onClick={onClose} disabled={isSubmitting}>
                 Cancel
               </Button>
               <Button type="submit" className="flex-1" disabled={isSubmitting}>
-                {isSubmitting ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                    {isSubmitting ? "Payment Under Review..." : "Submit Payment"}
-                  </>
-                ) : (
-                  "Submit Payment"
-                )}
+                {isSubmitting ? 'Payment Under Review…' : 'Submit Payment'}
               </Button>
             </div>
           </form>

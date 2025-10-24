@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
@@ -13,13 +13,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+} from '@/components/ui/alert-dialog';
+import { supabase } from '@/integrations/supabase/client';
 
 interface QuizQuestion {
   id: string;
   question: string;
   options: string[];
-  correctAnswer: number; // Index of correct answer (0-3)
+  correctAnswer: number;
 }
 
 interface Quiz {
@@ -27,140 +28,161 @@ interface Quiz {
   title: string;
   description: string;
   questions: QuizQuestion[];
-  passingScore: number; // Minimum score to pass (out of 100)
-  isLocked?: boolean; // New field for access control
+  passingScore: number;
+  isLocked?: boolean;
 }
 
 interface QuizButtonProps {
   quiz: Quiz;
   courseId: string;
   courseName: string;
+  moduleId: string;
 }
 
-const QuizButton = ({ quiz, courseId, courseName, moduleId }: QuizButtonProps & { moduleId: string }) => {
+const BASE_MAX = 2; // ← your rule (2 attempts total unless admin grants extras)
+
+const QuizButton: React.FC<QuizButtonProps> = ({ quiz, courseId, courseName, moduleId }) => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [userAnswers, setUserAnswers] = useState<{[key: string]: number}>({});
+
+  const [answers, setAnswers] = useState<Record<string, number>>({});
   const [showResults, setShowResults] = useState(false);
-  const [currentAttempts, setCurrentAttempts] = useState(0);
-  const [quizCompleted, setQuizCompleted] = useState(false);
+  const [attemptUsed, setAttemptUsed] = useState(0);
+  const [attemptGranted, setAttemptGranted] = useState(0);
+  const [isCompleted, setIsCompleted] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    // Load previous answers from localStorage if available
-    const storedAnswers = localStorage.getItem(`quizAnswers-${quiz.id}-${user?.id}`);
-    if (storedAnswers) {
-      setUserAnswers(JSON.parse(storedAnswers));
-    }
-
-    // Load attempt count from localStorage
-    const storedAttempts = localStorage.getItem(`quizAttempts-${quiz.id}-${user?.id}`);
-    if (storedAttempts) {
-      setCurrentAttempts(parseInt(storedAttempts, 10));
-    }
-
-    // Load quiz completion status from localStorage
-    const storedCompletion = localStorage.getItem(`quizCompleted-${quiz.id}-${user?.id}`);
-    if (storedCompletion === 'true') {
-      setQuizCompleted(true);
-    }
-  }, [quiz.id, user?.id]);
-
-  useEffect(() => {
-    // Save answers to localStorage whenever they change
-    localStorage.setItem(`quizAnswers-${quiz.id}-${user?.id}`, JSON.stringify(userAnswers));
-  }, [userAnswers, quiz.id, user?.id]);
-
-  useEffect(() => {
-    // Save attempt count to localStorage whenever it changes
-    localStorage.setItem(`quizAttempts-${quiz.id}-${user?.id}`, currentAttempts.toString());
-  }, [currentAttempts, quiz.id, user?.id]);
-
-  useEffect(() => {
-    // Save quiz completion status to localStorage whenever it changes
-    localStorage.setItem(`quizCompleted-${quiz.id}-${user?.id}`, quizCompleted.toString());
-  }, [quizCompleted, quiz.id, user?.id]);
-
-  const handleAnswerChange = (questionId: string, answerIndex: number) => {
-    setUserAnswers(prev => ({ ...prev, [questionId]: answerIndex }));
-  };
+  const effectiveMax = useMemo(() => BASE_MAX + attemptGranted, [attemptGranted]);
+  const canAttempt = !isCompleted && attemptUsed < effectiveMax;
 
   const calculateScore = () => {
-    let score = 0;
-    quiz.questions.forEach(question => {
-      if (userAnswers[question.id] === question.correctAnswer) {
-        score++;
-      }
-    });
-    return (score / quiz.questions.length) * 100;
+    const correct = quiz.questions.reduce((acc, q) => acc + (answers[q.id] === q.correctAnswer ? 1 : 0), 0);
+    return (correct / quiz.questions.length) * 100;
   };
 
-  const handleSubmitQuiz = () => {
+  const handleAnswerChange = (qid: string, idx: number) => {
+    setAnswers(prev => ({ ...prev, [qid]: idx }));
+  };
+
+  const loadAttemptCounters = async () => {
+    if (!user) return { used: 0, granted: 0 };
+
+    // Used attempts (any submission for this quiz by this user)
+    const { count: used, error: usedErr } = await supabase
+      .from('submissions')
+      .select('id', { head: true, count: 'exact' })
+      .eq('type', 'quiz')
+      .eq('user_id', user.id)
+      .eq('assignment_id', quiz.id);
+
+    if (usedErr) console.error('used attempts error:', usedErr);
+
+    // Granted attempts via request rows in submissions (JSON flag)
+    const { count: granted, error: grantErr } = await supabase
+      .from('submissions')
+      .select('id', { head: true, count: 'exact' })
+      .eq('user_id', user.id)
+      .eq('assignment_id', quiz.id)
+      .contains('submission_data', { request_type: 'additional_attempt', grantApproved: true });
+
+    if (grantErr) console.error('granted attempts error:', grantErr);
+
+    return { used: used || 0, granted: granted || 0 };
+  };
+
+  const loadCompletion = async () => {
+    if (!user) return;
+    // Consider completed only when latest approved quiz submission is >= passingScore
+    const { data, error } = await supabase
+      .from('submissions')
+      .select('status, score')
+      .eq('type', 'quiz')
+      .eq('user_id', user.id)
+      .eq('assignment_id', quiz.id)
+      .order('submitted_at', { ascending: false })
+      .limit(1);
+
+    if (!error) {
+      const rec = data?.[0];
+      const passed = typeof rec?.score === 'number' && rec.score >= quiz.passingScore;
+      setIsCompleted(!!rec && rec.status === 'approved' && passed);
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      if (!user) return;
+      const { used, granted } = await loadAttemptCounters();
+      setAttemptUsed(used);
+      setAttemptGranted(granted);
+      await loadCompletion();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, quiz.id]);
+
+  const submitQuizOnce = async () => {
     if (!user) {
+      toast({ title: 'Please log in', description: 'You must be logged in to submit.', variant: 'destructive' });
+      return;
+    }
+
+    // Defensive re-check from DB right before insert
+    const { used, granted } = await loadAttemptCounters();
+    const limit = BASE_MAX + granted;
+    if (used >= limit) {
       toast({
-        title: "Please log in",
-        description: "You need to be logged in to submit quizzes.",
-        variant: "destructive"
+        title: 'No attempts left',
+        description: 'You have reached the maximum number of attempts for this quiz.',
+        variant: 'destructive',
       });
       return;
     }
 
-    const finalScore = calculateScore();
-    setCurrentAttempts(prev => prev + 1);
+    setBusy(true);
+    try {
+      const score = calculateScore();
+      const { error } = await supabase.from('submissions').insert({
+        user_id: user.id,
+        course_id: courseId,
+        assignment_id: quiz.id,
+        type: 'quiz',
+        score,
+        status: 'pending', // admin will approve/reject
+        submission_data: {
+          answers,
+          assignmentTitle: quiz.title,
+          courseName,
+          moduleId,
+          passed: score >= quiz.passingScore,
+        },
+        submitted_at: new Date().toISOString(),
+      });
 
-    const submission = {
-      id: `quiz-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-      userId: user.id,
-      userName: user.name,
-      userEmail: user.email,
-      courseId,
-      courseName,
-      moduleId, // Include moduleId
-      assignmentId: quiz.id,
-      assignmentTitle: quiz.title,
-      type: 'quiz',
-      answers: userAnswers,
-      score: finalScore,
-      passed: finalScore >= quiz.passingScore,
-      attemptCount: currentAttempts,
-      maxAttempts: 3,
-      submissionDate: new Date().toISOString(),
-      status: 'pending'
-    };
+      if (error) {
+        console.error('insert error:', error);
+        toast({ title: 'Error', description: 'Could not submit quiz.', variant: 'destructive' });
+        return;
+      }
 
-    // Retrieve existing submissions from local storage
-    const storedSubmissions = JSON.parse(localStorage.getItem('submissions') || '[]');
+      // Refresh counters so a reload shows correct state
+      const latest = await loadAttemptCounters();
+      setAttemptUsed(latest.used);
+      setAttemptGranted(latest.granted);
+      await loadCompletion();
 
-    // Add the new submission to the array
-    storedSubmissions.push(submission);
-
-    // Save the updated submissions array back to local storage
-    localStorage.setItem('submissions', JSON.stringify(storedSubmissions));
-
-    // Clear answers after submission
-    setUserAnswers({});
-    localStorage.removeItem(`quizAnswers-${quiz.id}-${user?.id}`);
-
-    // Mark quiz as completed if passed or attempts are over
-    if (finalScore >= quiz.passingScore || currentAttempts >= 3) {
-      setQuizCompleted(true);
-      localStorage.setItem(`quizCompleted-${quiz.id}-${user?.id}`, 'true');
+      setShowResults(true);
+      toast({
+        title: 'Quiz submitted!',
+        description: `You scored ${score.toFixed(2)}%. ${score >= quiz.passingScore ? 'You passed!' : 'You failed.'}`,
+      });
+    } finally {
+      setBusy(false);
     }
-
-    setShowResults(true);
-
-    toast({
-      title: "Quiz Submitted!",
-      description: `You scored ${finalScore.toFixed(2)}%. ${finalScore >= quiz.passingScore ? 'You passed!' : 'You failed.'}`,
-    });
   };
 
-  const resetQuiz = () => {
+  const resetForReview = () => {
     setShowResults(false);
-    setUserAnswers({});
-    localStorage.removeItem(`quizAnswers-${quiz.id}-${user?.id}`);
   };
-
-  const canAttemptQuiz = !quizCompleted && currentAttempts < 3;
 
   return (
     <Card className="w-full">
@@ -168,75 +190,71 @@ const QuizButton = ({ quiz, courseId, courseName, moduleId }: QuizButtonProps & 
         <h3 className="text-lg font-semibold mb-4">{quiz.title}</h3>
         <p className="text-sm text-gray-500 mb-4">{quiz.description}</p>
 
-        {showResults ? (
+        {showResults && (
           <div className="mb-4">
-            <p className="text-gray-700">
-              You scored {calculateScore().toFixed(2)}%.
-            </p>
-            {calculateScore() >= quiz.passingScore ? (
-              <p className="text-green-600 font-semibold">You passed!</p>
-            ) : (
-              <p className="text-red-600 font-semibold">You failed.</p>
-            )}
-            <Button onClick={resetQuiz} className="mt-2">
+            <p className="text-gray-700">You can review your selections below.</p>
+            <Button onClick={resetForReview} className="mt-2">
               Review Quiz
             </Button>
           </div>
-        ) : (
-          <>
-            {quiz.questions.map((question) => (
-              <div key={question.id} className="mb-4">
-                <p className="font-medium">{question.question}</p>
-                <div className="space-y-2">
-                  {question.options.map((option, index) => (
-                    <label key={index} className="flex items-center space-x-2">
-                      <input
-                        type="radio"
-                        name={`question-${question.id}`}
-                        value={index}
-                        checked={userAnswers[question.id] === index}
-                        onChange={() => handleAnswerChange(question.id, index)}
-                        disabled={!canAttemptQuiz}
-                        className="disabled:opacity-50 cursor-pointer"
-                      />
-                      <span>{option}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-
-            {canAttemptQuiz ? (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button onClick={handleSubmitQuiz} disabled={!canAttemptQuiz} className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-lg">
-                    Submit Quiz
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Are you sure you want to submit?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This action cannot be undone.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={handleSubmitQuiz}>Submit</AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            ) : (
-              <div>
-                {quizCompleted ? (
-                  <p className="text-green-600 font-semibold">You have completed this quiz.</p>
-                ) : (
-                  <p className="text-red-600 font-semibold">You have reached the maximum number of attempts for this quiz.</p>
-                )}
-              </div>
-            )}
-          </>
         )}
+
+        {quiz.questions.map((q) => (
+          <div key={q.id} className="mb-4">
+            <p className="font-medium">{q.question}</p>
+            <div className="space-y-2">
+              {q.options.map((opt, idx) => (
+                <label key={idx} className="flex items-center space-x-2">
+                  <input
+                    type="radio"
+                    name={`question-${q.id}`}
+                    value={idx}
+                    checked={answers[q.id] === idx}
+                    onChange={() => handleAnswerChange(q.id, idx)}
+                    disabled={!canAttempt || busy}
+                    className="disabled:opacity-50 cursor-pointer"
+                  />
+                  <span>{opt}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {canAttempt ? (
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button disabled={!canAttempt || busy} className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-lg">
+                {busy ? 'Submitting…' : 'Submit Quiz'}
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Submit your answers?</AlertDialogTitle>
+                <AlertDialogDescription>This will record an attempt in the database.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                <AlertDialogAction disabled={busy} onClick={submitQuizOnce}>
+                  Submit
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        ) : (
+          <div>
+            {isCompleted ? (
+              <p className="text-green-600 font-semibold">You have completed this quiz.</p>
+            ) : (
+              <p className="text-red-600 font-semibold">You have reached the maximum number of attempts for this quiz.</p>
+            )}
+          </div>
+        )}
+
+        <div className="mt-4 text-xs text-gray-500">
+          Attempts used: {attemptUsed} / {effectiveMax}
+          {attemptGranted > 0 ? ` (extra granted: ${attemptGranted})` : ''}
+        </div>
       </CardContent>
     </Card>
   );

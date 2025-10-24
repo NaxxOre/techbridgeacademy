@@ -1,15 +1,120 @@
-
 import { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Edit, Image, Upload, BookOpen, List, Video } from 'lucide-react';
+import { Edit, Image, BookOpen, List, Video } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { useCourseContext, Course } from '@/contexts/CourseContext';
 import EditCourseForm from './EditCourseForm';
 import ModuleContentEditor from './ModuleContentEditor';
+import { supabase } from '@/integrations/supabase/client';
+
+const mapDbCourseToClient = (course: any): Course => ({
+  id: course.id,
+  title: course.title,
+  description: course.description,
+  category: course.category,
+  thumbnail: null,
+  thumbnailPreview: course.thumbnail_url || '',
+  previewVideo: null,
+  previewVideoUrl: course.preview_video_url || '',
+  previewVideoEmbedCode: course.preview_video_embed_code || '',
+  demoVideoEmbedCode: course.demo_video_embed_code || '',
+  price: course.price,
+  duration: course.duration,
+  level: course.level,
+  certificate: course.certificate,
+  overview: course.overview,
+  whatYouLearn: course.what_you_learn || [],
+  requirements: course.requirements || [],
+  instructor: {
+    name: course.instructor_name,
+    jobTitle: course.instructor_job_title,
+    description: course.instructor_description,
+    image: null,
+    imagePreview: course.instructor_image_url || '',
+  },
+  modules:
+    course.modules?.map((m: any) => ({
+      id: m.id,
+      name: m.name,
+      totalDuration: m.total_duration,
+      isLocked: m.is_locked,
+      unlockRequiresApproval: m.unlock_requires_approval,
+      videos:
+        m.videos?.map((v: any) => ({
+          id: v.id,
+          title: v.title,
+          description: v.description,
+          duration: v.duration,
+          embedCode: v.embed_code,
+          isLocked: v.is_locked,
+          file: null
+        })) || [],
+      files:
+        m.files?.map((f: any) => ({
+          id: f.id,
+          title: f.title,
+          description: f.description,
+          file: null,
+          url: f.url ?? null,
+          isLocked: f.is_locked
+        })) || [],
+      assignments:
+        m.assignments?.map((a: any) => ({
+          id: a.id,
+          title: a.title,
+          description: a.description,
+          uploadField: a.upload_field,
+          isLocked: a.is_locked
+        })) || [],
+      quizzes:
+        m.quizzes?.map((q: any) => ({
+          id: q.id,
+          title: q.title,
+          description: q.description,
+          passingScore: q.passing_score,
+          isLocked: q.is_locked,
+          questions:
+            q.quiz_questions?.map((qq: any) => ({
+              id: qq.id,
+              question: qq.question,
+              options: qq.options,
+              correctAnswer: qq.correct_answer
+            })) || []
+        })) || []
+    })) || [],
+  totalDuration: course.total_duration,
+  totalAssignments: course.total_assignments,
+  status: course.status,
+  createdAt: course.created_at,
+  moduleUnlockSystem: course.module_unlock_system
+});
+
+const fetchCourseFromDB = async (courseId: string): Promise<Course | null> => {
+  const { data, error } = await supabase
+    .from('courses')
+    .select(`
+      *,
+      modules:modules(
+        *,
+        videos:videos(*),
+        files:files(*),
+        assignments:assignments(*),
+        quizzes:quizzes(*, quiz_questions:quiz_questions(*))
+      )
+    `)
+    .eq('id', courseId)
+    .single();
+
+  if (error) {
+    console.error('Failed to fetch course:', error);
+    return null;
+  }
+  return mapDbCourseToClient(data);
+};
 
 const EditCourseManager = () => {
   const { toast } = useToast();
@@ -21,93 +126,96 @@ const EditCourseManager = () => {
     previewVideoEmbed: ''
   });
 
-  console.log('Available courses for editing:', courses);
+  const reloadSelected = async (id: string) => {
+    const fresh = await fetchCourseFromDB(id);
+    if (fresh) {
+      updateCourse(id, fresh);
+      setSelectedCourse(fresh);
+    }
+  };
 
-  const handleCourseUpdate = (updatedCourse: Course) => {
-    updateCourse(updatedCourse.id, updatedCourse);
-    setSelectedCourse(updatedCourse);
-    
-    toast({
-      title: "Course Updated",
-      description: "Course content has been updated successfully."
-    });
+  const handleCourseUpdate = async (updatedCourse: Course) => {
+    // Persist course-level changes to DB
+    const { error } = await supabase
+      .from('courses')
+      .update({
+        title: updatedCourse.title,
+        description: updatedCourse.description,
+        category: updatedCourse.category,
+        thumbnail_url: updatedCourse.thumbnailPreview,
+        preview_video_url: updatedCourse.previewVideoUrl,
+        preview_video_embed_code: updatedCourse.previewVideoEmbedCode,
+        demo_video_embed_code: updatedCourse.demoVideoEmbedCode ?? '',
+        price: updatedCourse.price,
+        duration: updatedCourse.duration,
+        level: updatedCourse.level,
+        certificate: updatedCourse.certificate,
+        overview: updatedCourse.overview,
+        what_you_learn: updatedCourse.whatYouLearn,
+        requirements: updatedCourse.requirements,
+        instructor_name: updatedCourse.instructor.name,
+        instructor_job_title: updatedCourse.instructor.jobTitle,
+        instructor_description: updatedCourse.instructor.description,
+        instructor_image_url: updatedCourse.instructor.imagePreview,
+        total_duration: updatedCourse.totalDuration,
+        total_assignments: updatedCourse.totalAssignments,
+        status: updatedCourse.status,
+        module_unlock_system: updatedCourse.moduleUnlockSystem
+      })
+      .eq('id', updatedCourse.id);
+
+    if (error) {
+      console.error('Course update failed:', error);
+      toast({ title: 'Update failed', description: error.message, variant: 'destructive' });
+      return;
+    }
+
+    await reloadSelected(updatedCourse.id);
+    toast({ title: 'Course Updated', description: 'Course content has been saved.' });
   };
 
   const handleFileUpload = (field: 'thumbnail', file: File) => {
-    if (field === 'thumbnail') {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const updatedPreview = e.target?.result as string;
-        setPreviewContent(prev => ({ 
-          ...prev, 
-          thumbnail: file,
-          thumbnailPreview: updatedPreview
-        }));
-        
-        // Update the selected course with new thumbnail
-        if (selectedCourse) {
-          const updatedCourse = {
-            ...selectedCourse,
-            thumbnail: file,
-            thumbnailPreview: updatedPreview
-          };
-          handleCourseUpdate(updatedCourse);
-        }
-      };
-      reader.readAsDataURL(file);
-      
-      toast({
-        title: "Thumbnail updated!",
-        description: `${file.name} has been uploaded successfully.`
-      });
-    }
+    if (field !== 'thumbnail') return;
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      const updatedPreview = (e.target?.result as string) || '';
+      setPreviewContent((prev) => ({ ...prev, thumbnail: file, thumbnailPreview: updatedPreview }));
+
+      if (selectedCourse) {
+        const updated = { ...selectedCourse, thumbnail: file, thumbnailPreview: updatedPreview };
+        await handleCourseUpdate(updated);
+      }
+    };
+    reader.readAsDataURL(file);
+    toast({ title: 'Thumbnail updated!', description: `${file.name} has been uploaded.` });
   };
 
-  const handleScreenPalEmbedInput = (embedInput: string) => {
-    // Extract ScreenPal ID from various input formats
+  const handleScreenPalEmbedInput = async (embedInput: string) => {
     let screenpalId = '';
-    
     if (embedInput.includes('data-id=')) {
-      // Full embed code
-      const match = embedInput.match(/data-id="([^"]+)"/);
-      screenpalId = match ? match[1] : '';
+      const m = embedInput.match(/data-id="([^"]+)"/);
+      screenpalId = m ? m[1] : '';
     } else if (embedInput.includes('screenpal.com/player/')) {
-      // URL format
-      const match = embedInput.match(/screenpal\.com\/player\/([^?]+)/);
-      screenpalId = match ? match[1] : '';
-    } else if (embedInput.match(/^[a-zA-Z0-9_-]+$/)) {
-      // Just the ID
+      const m = embedInput.match(/screenpal\.com\/player\/([^?]+)/);
+      screenpalId = m ? m[1] : '';
+    } else if (/^[a-zA-Z0-9_-]+$/.test(embedInput)) {
       screenpalId = embedInput;
     }
-    
-    if (screenpalId) {
-      const embedCode = `<div class="sp-embed-player" data-id="${screenpalId}"><script src="https://go.screenpal.com/player/appearance/${screenpalId}"></script><iframe width="100%" height="100%" style="border:0;" scrolling="no" src="https://go.screenpal.com/player/${screenpalId}?width=100%&height=100%&ff=1&title=0" allowfullscreen="true"></iframe></div>`;
-      
-      setPreviewContent(prev => ({ 
-        ...prev, 
-        previewVideoEmbed: embedCode
-      }));
-      
-      // Update the selected course with new preview video
-      if (selectedCourse) {
-        const updatedCourse = {
-          ...selectedCourse,
-          previewVideoEmbedCode: embedCode
-        };
-        handleCourseUpdate(updatedCourse);
-      }
-      
+
+    if (!screenpalId || !selectedCourse) {
       toast({
-        title: "ScreenPal video updated!",
-        description: `Video ${screenpalId} has been added as preview video.`
+        title: 'Invalid ScreenPal input',
+        description: 'Please enter a valid ScreenPal ID, URL, or embed code.',
+        variant: 'destructive'
       });
-    } else {
-      toast({
-        title: "Invalid ScreenPal input",
-        description: "Please enter a valid ScreenPal ID, URL, or embed code.",
-        variant: "destructive"
-      });
+      return;
     }
+
+    const embedCode = `<div class="sp-embed-player" data-id="${screenpalId}"><script src="https://go.screenpal.com/player/appearance/${screenpalId}"></script><iframe width="100%" height="100%" style="border:0;" scrolling="no" src="https://go.screenpal.com/player/${screenpalId}?width=100%&height=100%&ff=1&title=0" allowfullscreen="true"></iframe></div>`;
+
+    setPreviewContent((prev) => ({ ...prev, previewVideoEmbed: embedCode }));
+    await handleCourseUpdate({ ...selectedCourse, previewVideoEmbedCode: embedCode });
+    toast({ title: 'ScreenPal video updated!', description: `Video ${screenpalId} set as preview.` });
   };
 
   return (
@@ -130,21 +238,18 @@ const EditCourseManager = () => {
                 <div key={course.id} className="flex items-center justify-between p-4 border border-gray-200 rounded-xl">
                   <div className="flex-1">
                     <h4 className="font-semibold text-gray-900">{course.title}</h4>
-                    <p className="text-sm text-gray-600">{course.modules.length} modules • {course.totalDuration} min total</p>
-                    <Badge 
+                    <p className="text-sm text-gray-600">
+                      {course.modules.length} modules • {course.totalDuration} min total
+                    </p>
+                    <Badge
                       className={`mt-2 ${
-                        course.status === 'published' 
-                          ? 'bg-green-100 text-green-800' 
-                          : 'bg-yellow-100 text-yellow-800'
+                        course.status === 'published' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
                       } border-0 rounded-lg capitalize`}
                     >
                       {course.status}
                     </Badge>
                   </div>
-                  <Button
-                    onClick={() => setSelectedCourse(course)}
-                    className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-lg"
-                  >
+                  <Button onClick={async () => setSelectedCourse(await fetchCourseFromDB(course.id))} className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-lg">
                     <Edit className="w-4 h-4 mr-1" />
                     Edit Course
                   </Button>
@@ -159,9 +264,7 @@ const EditCourseManager = () => {
       {selectedCourse && (
         <Card className="border-0 shadow-lg rounded-2xl">
           <CardHeader>
-            <CardTitle className="text-xl font-bold text-gray-900">
-              Editing: {selectedCourse.title}
-            </CardTitle>
+            <CardTitle className="text-xl font-bold text-gray-900">Editing: {selectedCourse.title}</CardTitle>
             <CardDescription>Manage all aspects of this course</CardDescription>
           </CardHeader>
           <CardContent>
@@ -186,15 +289,17 @@ const EditCourseManager = () => {
               </TabsList>
 
               <TabsContent value="modules">
-                <ModuleContentEditor 
-                  course={selectedCourse} 
-                  onUpdateCourse={handleCourseUpdate}
+                <ModuleContentEditor
+                  course={selectedCourse}
+                  onUpdateCourse={async () => {
+                    await reloadSelected(selectedCourse.id);
+                  }}
                 />
               </TabsContent>
 
               <TabsContent value="details">
-                <EditCourseForm 
-                  course={selectedCourse} 
+                <EditCourseForm
+                  course={selectedCourse}
                   onClose={() => setSelectedCourse(null)}
                   onUpdate={handleCourseUpdate}
                 />
@@ -208,19 +313,17 @@ const EditCourseManager = () => {
                   </CardHeader>
                   <CardContent>
                     <div className="grid md:grid-cols-2 gap-6">
+                      {/* Thumbnail */}
                       <div>
                         <h4 className="font-medium mb-2">Course Thumbnail</h4>
                         <div className="border-2 border-dashed border-gray-300 rounded-xl p-6 text-center">
                           {selectedCourse.thumbnailPreview || previewContent.thumbnailPreview ? (
                             <div className="space-y-2">
-                              <img 
-                                src={previewContent.thumbnailPreview || selectedCourse.thumbnailPreview} 
-                                alt="Thumbnail preview" 
+                              <img
+                                src={previewContent.thumbnailPreview || selectedCourse.thumbnailPreview}
+                                alt="Thumbnail preview"
                                 className="w-full h-32 object-cover rounded-lg mx-auto"
                               />
-                              <p className="text-sm text-green-600">
-                                {previewContent.thumbnail?.name || 'Current thumbnail'}
-                              </p>
                               <input
                                 type="file"
                                 accept="image/*"
@@ -260,28 +363,27 @@ const EditCourseManager = () => {
                           )}
                         </div>
                       </div>
+
+                      {/* ScreenPal */}
                       <div>
                         <h4 className="font-medium mb-2">Preview Video (ScreenPal)</h4>
                         <div className="space-y-4">
                           {selectedCourse.previewVideoEmbedCode || previewContent.previewVideoEmbed ? (
                             <div className="space-y-2">
-                              <div 
+                              <div
                                 className="w-full h-48 rounded-lg overflow-hidden border"
-                                dangerouslySetInnerHTML={{ 
-                                  __html: previewContent.previewVideoEmbed || selectedCourse.previewVideoEmbedCode 
+                                dangerouslySetInnerHTML={{
+                                  __html: previewContent.previewVideoEmbed || selectedCourse.previewVideoEmbedCode
                                 }}
                               />
-                              <p className="text-sm text-green-600">ScreenPal video added successfully</p>
-                              <Button 
-                                type="button" 
-                                variant="outline" 
-                                size="sm" 
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
                                 className="rounded-lg"
-                                onClick={() => {
-                                  setPreviewContent(prev => ({ ...prev, previewVideoEmbed: '' }));
-                                  if (selectedCourse) {
-                                    handleCourseUpdate({ ...selectedCourse, previewVideoEmbedCode: '' });
-                                  }
+                                onClick={async () => {
+                                  setPreviewContent((p) => ({ ...p, previewVideoEmbed: '' }));
+                                  await handleCourseUpdate({ ...selectedCourse, previewVideoEmbedCode: '' });
                                 }}
                               >
                                 Remove Video
@@ -294,16 +396,14 @@ const EditCourseManager = () => {
                               <Input
                                 placeholder="Enter ScreenPal ID, URL, or embed code"
                                 className="rounded-xl mb-2"
-                                onKeyPress={(e) => {
+                                onKeyDown={async (e) => {
                                   if (e.key === 'Enter') {
-                                    handleScreenPalEmbedInput(e.currentTarget.value);
-                                    e.currentTarget.value = '';
+                                    await handleScreenPalEmbedInput((e.currentTarget as HTMLInputElement).value);
+                                    (e.currentTarget as HTMLInputElement).value = '';
                                   }
                                 }}
                               />
-                              <p className="text-xs text-gray-500">
-                                Example: cTjbjin2YXv or full embed code
-                              </p>
+                              <p className="text-xs text-gray-500">Example: cTjbjin2YXv or full embed code</p>
                             </div>
                           )}
                         </div>

@@ -20,7 +20,7 @@ const Courses = () => {
     refreshEnrollmentRequests();
   }, [refreshEnrollmentRequests]);
 
-  console.log('Courses page - Available courses:', courses);
+
 
   // Extended mock courses data as fallback
   const mockCourses = [
@@ -125,18 +125,13 @@ const Courses = () => {
   const contextCourses = courses.map(course => {
     // Create a clean numeric ID for CourseCard
     const numericId = course.id.replace('course-', '');
-    console.log(`Converting course ${course.id} to numeric ID: ${numericId}`);
+   
     
     // Convert File objects to URL strings
     const imageUrl = getImageUrl(course.thumbnailPreview || course.thumbnail);
     const thumbnailUrl = getImageUrl(course.thumbnailPreview || course.thumbnail);
     
-    console.log('Course image conversion:', {
-      courseId: course.id,
-      original: course.thumbnail,
-      preview: course.thumbnailPreview,
-      converted: imageUrl
-    });
+   
     
     return {
       id: parseInt(numericId) || Math.random(),
@@ -164,7 +159,7 @@ const Courses = () => {
   // Only use context courses (real courses from admin)
   const allCourses = contextCourses;
 
-  console.log('All courses for display:', allCourses);
+ 
 
   const categories = [
     { id: 'all', name: 'All Courses' },

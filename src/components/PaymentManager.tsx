@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -8,25 +8,38 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { Calendar, DollarSign, Users, CheckCircle, XCircle, Eye, Plus, Trash2 } from 'lucide-react';
+import {
+  Calendar, DollarSign, Users, CheckCircle, XCircle, Eye, Plus, Trash2, Upload,
+} from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 
-// Interface definitions
+/** ---------- Types ---------- */
 interface QRCode {
   name: string;
   image_url: string;
   description?: string;
 }
 
+interface BankDetail {
+  bank_name: string;
+  account_name: string;
+  account_number: string;
+}
+
 interface PaymentSettings {
   id?: string;
+  /** Legacy single QR image */
   qr_code_image_url?: string;
+  /** Multiple QR codes */
   qr_codes?: QRCode[];
+  /** Legacy single bank */
   bank_account?: string;
   bank_name?: string;
   account_name?: string;
+  /** Multiple banks */
+  banks?: BankDetail[];
   instructions?: string;
 }
 
@@ -55,6 +68,26 @@ interface PaymentOrder {
   reviewed_at?: string;
 }
 
+/** Coupons */
+type CouponType = 'percent' | 'amount';
+type CouponScope = 'global' | 'course';
+interface CouponRow {
+  id: string;
+  code: string;
+  type: CouponType;
+  value: number;
+  scope: CouponScope;
+  course_id?: string | null;
+  active: boolean;
+  max_uses?: number | null;
+  used_count: number;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  created_at: string;
+}
+interface AdminCourse { id: string; title: string; }
+
+/** ---------- Component ---------- */
 const PaymentManager: React.FC = () => {
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({});
   const [paymentOrders, setPaymentOrders] = useState<PaymentOrder[]>([]);
@@ -64,34 +97,58 @@ const PaymentManager: React.FC = () => {
   const [newField, setNewField] = useState<Partial<PaymentField>>({
     field_type: 'text',
     is_required: false,
-    field_order: 0
+    field_order: 0,
   });
-  const [newQRCode, setNewQRCode] = useState<{ name: string; description: string }>({
-    name: '',
-    description: ''
+
+  /** New QR state */
+  const [newQRCode, setNewQRCode] = useState<{ name: string; description: string }>({ name: '', description: '' });
+  const [qrTempFile, setQrTempFile] = useState<File | null>(null);
+  const [isUploadingQR, setIsUploadingQR] = useState(false);
+  const qrFileInputRef = useRef<HTMLInputElement>(null);
+
+  /** New Bank state */
+  const [bankDraft, setBankDraft] = useState<BankDetail>({
+    bank_name: '',
+    account_name: '',
+    account_number: '',
   });
+
+  /** Coupons state */
+  const [coupons, setCoupons] = useState<CouponRow[]>([]);
+  const [coursesForCoupons, setCoursesForCoupons] = useState<AdminCourse[]>([]);
+  const [newCoupon, setNewCoupon] = useState<{
+    code: string;
+    type: CouponType;
+    value: number | '';
+    scope: CouponScope;
+    course_id: string | '';
+    max_uses: number | '';
+    valid_from: string | '';
+    valid_to: string | '';
+  }>({
+    code: '',
+    type: 'percent',
+    value: '',
+    scope: 'global',
+    course_id: '',
+    max_uses: '',
+    valid_from: '',
+    valid_to: '',
+  });
+
   const { toast } = useToast();
 
-  // Load data from Supabase on mount and set up real-time updates
+  /** ---------- Load ---------- */
   useEffect(() => {
     loadPaymentSettings();
     loadPaymentOrders();
     loadPaymentFields();
+    loadCoupons();
+    loadCoursesForCoupons();
 
-    // Subscribe to real-time updates for payment orders
     const channel = supabase
       .channel('payment-orders-changes')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'payment_orders'
-        },
-        () => {
-          loadPaymentOrders(); // Reload orders when any change occurs
-        }
-      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_orders' }, () => loadPaymentOrders())
       .subscribe();
 
     return () => {
@@ -108,14 +165,15 @@ const PaymentManager: React.FC = () => {
       .maybeSingle();
 
     if (error) {
-      console.error('Error loading payment settings:', error);
+      console.error('loadPaymentSettings:', error);
       return;
     }
 
     if (data) {
       const settings: PaymentSettings = {
         ...data,
-        qr_codes: Array.isArray(data.qr_codes) ? (data.qr_codes as unknown as QRCode[]) : []
+        qr_codes: Array.isArray(data.qr_codes) ? (data.qr_codes as QRCode[]) : [],
+        banks: Array.isArray(data.banks) ? (data.banks as BankDetail[]) : [],
       };
       setPaymentSettings(settings);
     }
@@ -128,10 +186,9 @@ const PaymentManager: React.FC = () => {
       .order('submitted_at', { ascending: false });
 
     if (error) {
-      console.error('Error loading payment orders:', error);
+      console.error('loadPaymentOrders:', error);
       return;
     }
-
     setPaymentOrders((data as PaymentOrder[]) || []);
   };
 
@@ -142,184 +199,270 @@ const PaymentManager: React.FC = () => {
       .order('field_order', { ascending: true });
 
     if (error) {
-      console.error('Error loading payment fields:', error);
+      console.error('loadPaymentFields:', error);
       return;
     }
 
     setPaymentFields((data as PaymentField[]) || []);
   };
 
-  // Handle QR code image upload (legacy single QR code)
+  /** Coupons loaders & actions */
+  const loadCoupons = async () => {
+    const { data, error } = await supabase
+      .from('coupons')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) {
+      console.error('loadCoupons:', error);
+      return;
+    }
+    setCoupons((data || []) as CouponRow[]);
+  };
+
+  const loadCoursesForCoupons = async () => {
+    const { data, error } = await supabase
+      .from('courses')
+      .select('id, title')
+      .order('title', { ascending: true });
+    if (error) {
+      console.error('loadCoursesForCoupons:', error);
+      return;
+    }
+    setCoursesForCoupons((data as any[])?.map(d => ({ id: d.id, title: d.title })) || []);
+  };
+
+  const addCoupon = async () => {
+    if (!newCoupon.code || !newCoupon.value) {
+      toast({ title: 'Missing info', description: 'Coupon code and value are required.', variant: 'destructive' });
+      return;
+    }
+    if (newCoupon.scope === 'course' && !newCoupon.course_id) {
+      toast({ title: 'Missing course', description: 'Select a course for course-specific coupons.', variant: 'destructive' });
+      return;
+    }
+
+    const payload: any = {
+      code: newCoupon.code.trim().toUpperCase(),
+      type: newCoupon.type,
+      value: Number(newCoupon.value),
+      scope: newCoupon.scope,
+      course_id: newCoupon.scope === 'course' ? newCoupon.course_id : null,
+      max_uses: newCoupon.max_uses === '' ? null : Number(newCoupon.max_uses),
+      valid_from: newCoupon.valid_from || null,
+      valid_to: newCoupon.valid_to || null,
+      active: true,
+    };
+
+    const { error } = await supabase.from('coupons').insert([payload]);
+    if (error) {
+      console.error('addCoupon:', error);
+      toast({ title: 'Add Error', description: 'Could not add coupon.', variant: 'destructive' });
+      return;
+    }
+    toast({ title: 'Coupon added' });
+    setNewCoupon({ code: '', type: 'percent', value: '', scope: 'global', course_id: '', max_uses: '', valid_from: '', valid_to: '' });
+    loadCoupons();
+  };
+
+  const deleteCoupon = async (id: string) => {
+    const { error } = await supabase.from('coupons').delete().eq('id', id);
+    if (error) {
+      console.error('deleteCoupon:', error);
+      toast({ title: 'Delete Error', description: 'Could not delete coupon.', variant: 'destructive' });
+      return;
+    }
+    toast({ title: 'Coupon deleted' });
+    loadCoupons();
+  };
+
+  const toggleCoupon = async (id: string, active: boolean) => {
+    const { error } = await supabase.from('coupons').update({ active }).eq('id', id);
+    if (error) {
+      console.error('toggleCoupon:', error);
+      toast({ title: 'Update Error', description: 'Could not update coupon.', variant: 'destructive' });
+      return;
+    }
+    loadCoupons();
+  };
+
+  /** ---------- Legacy single QR upload ---------- */
   const handleQRCodeUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      try {
-        const fileExt = file.name.split('.').pop();
-        const fileName = `qr-code-${Date.now()}.${fileExt}`;
-        
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('payment-qr-codes')
-          .upload(fileName, file);
+    if (!file) return;
 
-        if (uploadError) {
-          console.error('Error uploading QR code:', uploadError);
-          toast({
-            title: "Upload Error",
-            description: "Failed to upload QR code image.",
-            variant: "destructive",
-          });
-          return;
-        }
+    try {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `qr-code-${Date.now()}.${fileExt}`;
 
-        const { data: urlData } = supabase.storage
-          .from('payment-qr-codes')
-          .getPublicUrl(fileName);
+      const { error: uploadError } = await supabase.storage
+        .from('payment-qr-codes')
+        .upload(fileName, file);
 
-        setPaymentSettings(prev => ({
-          ...prev,
-          qr_code_image_url: urlData.publicUrl
-        }));
-      } catch (error) {
-        console.error('Error uploading QR code:', error);
-        toast({
-          title: "Upload Error",
-          description: "Failed to upload QR code image.",
-          variant: "destructive",
-        });
+      if (uploadError) {
+        console.error(uploadError);
+        toast({ title: 'Upload Error', description: 'Failed to upload QR image.', variant: 'destructive' });
+        return;
       }
+
+      const { data: urlData } = supabase.storage.from('payment-qr-codes').getPublicUrl(fileName);
+      setPaymentSettings(prev => ({ ...prev, qr_code_image_url: urlData.publicUrl }));
+      toast({ title: 'QR uploaded', description: 'Legacy QR image updated.' });
+    } catch (err) {
+      console.error(err);
+      toast({ title: 'Upload Error', description: 'Unexpected error uploading QR.', variant: 'destructive' });
     }
   };
 
-  // Handle multiple QR code upload
-  const handleMultipleQRCodeUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file && newQRCode.name) {
-      try {
-        const fileExt = file.name.split('.').pop();
-        const fileName = `qr-code-${Date.now()}.${fileExt}`;
-        
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('payment-qr-codes')
-          .upload(fileName, file);
+  /** ---------- Multi QR: pick file then Add ---------- */
+  const handleMultipleQRCodePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    setQrTempFile(file);
+  };
 
-        if (uploadError) {
-          console.error('Error uploading QR code:', uploadError);
-          toast({
-            title: "Upload Error",
-            description: "Failed to upload QR code image.",
-            variant: "destructive",
-          });
-          return;
-        }
+  const handleAddQRCode = async () => {
+    if (!newQRCode.name.trim()) {
+      toast({ title: 'Missing Name', description: 'Please enter a QR code name.', variant: 'destructive' });
+      return;
+    }
+    if (!qrTempFile) {
+      toast({ title: 'No Image', description: 'Please choose a QR image first.', variant: 'destructive' });
+      return;
+    }
 
-        const { data: urlData } = supabase.storage
-          .from('payment-qr-codes')
-          .getPublicUrl(fileName);
+    try {
+      setIsUploadingQR(true);
+      const ext = qrTempFile.name.split('.').pop();
+      const fileName = `qr-code-${Date.now()}.${ext}`;
 
-        const newQR: QRCode = {
-          name: newQRCode.name,
-          image_url: urlData.publicUrl,
-          description: newQRCode.description || undefined
-        };
+      const { error: uploadError } = await supabase.storage
+        .from('payment-qr-codes')
+        .upload(fileName, qrTempFile);
 
-        setPaymentSettings(prev => ({
-          ...prev,
-          qr_codes: [...(prev.qr_codes || []), newQR]
-        }));
-
-        setNewQRCode({ name: '', description: '' });
-
-        toast({
-          title: "QR Code Added",
-          description: "QR code has been added successfully.",
-        });
-      } catch (error) {
-        console.error('Error uploading QR code:', error);
-        toast({
-          title: "Upload Error",
-          description: "Failed to upload QR code image.",
-          variant: "destructive",
-        });
+      if (uploadError) {
+        console.error(uploadError);
+        toast({ title: 'Upload Error', description: 'Failed to upload QR image.', variant: 'destructive' });
+        return;
       }
-    } else {
-      toast({
-        title: "Missing Information",
-        description: "Please enter a name for the QR code.",
-        variant: "destructive",
-      });
+
+      const { data: urlData } = supabase.storage.from('payment-qr-codes').getPublicUrl(fileName);
+
+      const qr: QRCode = {
+        name: newQRCode.name.trim(),
+        image_url: urlData.publicUrl,
+        description: newQRCode.description?.trim() || undefined,
+      };
+
+      setPaymentSettings(prev => ({ ...prev, qr_codes: [...(prev.qr_codes || []), qr] }));
+
+      // reset
+      setNewQRCode({ name: '', description: '' });
+      setQrTempFile(null);
+      if (qrFileInputRef.current) qrFileInputRef.current.value = '';
+
+      toast({ title: 'QR Code Added', description: 'QR has been added to the list.' });
+    } catch (err) {
+      console.error(err);
+      toast({ title: 'Error', description: 'Unexpected error adding QR.', variant: 'destructive' });
+    } finally {
+      setIsUploadingQR(false);
     }
   };
 
-  // Remove QR code from multiple QR codes
   const removeQRCode = (index: number) => {
     setPaymentSettings(prev => ({
       ...prev,
-      qr_codes: (prev.qr_codes || []).filter((_, i) => i !== index)
+      qr_codes: (prev.qr_codes || []).filter((_, i) => i !== index),
     }));
   };
 
-  // Save payment settings to Supabase
+  /** ---------- Banks (multiple) ---------- */
+  const addBank = () => {
+    if (!bankDraft.bank_name.trim() || !bankDraft.account_name.trim() || !bankDraft.account_number.trim()) {
+      toast({ title: 'Missing Info', description: 'Please fill all bank fields.', variant: 'destructive' });
+      return;
+    }
+    setPaymentSettings(prev => ({
+      ...prev,
+      banks: [...(prev.banks || []), { ...bankDraft }],
+    }));
+    setBankDraft({ bank_name: '', account_name: '', account_number: '' });
+    toast({ title: 'Bank Added', description: 'Bank details added.' });
+  };
+
+  const removeBank = (idx: number) => {
+    setPaymentSettings(prev => ({
+      ...prev,
+      banks: (prev.banks || []).filter((_, i) => i !== idx),
+    }));
+  };
+
+  /** ---------- Save settings ---------- */
   const savePaymentSettings = async () => {
     try {
-      const settingsToSave = {
-        ...paymentSettings,
-        qr_codes: JSON.parse(JSON.stringify(paymentSettings.qr_codes || []))
+      const toSave = {
+        instructions: paymentSettings.instructions ?? null,
+        qr_code_image_url: paymentSettings.qr_code_image_url ?? null,
+        qr_codes: Array.isArray(paymentSettings.qr_codes) ? paymentSettings.qr_codes : [],
+        banks: Array.isArray(paymentSettings.banks) ? paymentSettings.banks : [],
+        bank_name: paymentSettings.bank_name ?? null,
+        account_name: paymentSettings.account_name ?? null,
+        bank_account: paymentSettings.bank_account ?? null,
       };
 
-      if (paymentSettings.id) {
-        const { error } = await supabase
-          .from('payment_settings')
-          .update(settingsToSave)
-          .eq('id', paymentSettings.id);
+      let savedRow: any = null;
 
-        if (error) throw error;
-      } else {
+      if (paymentSettings.id) {
         const { data, error } = await supabase
           .from('payment_settings')
-          .insert([settingsToSave])
-          .select()
+          .update(toSave)
+          .eq('id', paymentSettings.id)
+          .select('*')
           .single();
 
         if (error) throw error;
-        const settings: PaymentSettings = {
-          ...data,
-          qr_codes: Array.isArray(data.qr_codes) ? (data.qr_codes as unknown as QRCode[]) : []
-        };
-        setPaymentSettings(settings);
+        savedRow = data;
+      } else {
+        const { data, error } = await supabase
+          .from('payment_settings')
+          .insert([toSave])
+          .select('*')
+          .single();
+
+        if (error) throw error;
+        savedRow = data;
       }
 
-      toast({
-        title: "Settings Saved",
-        description: "Payment settings have been saved successfully.",
+      setPaymentSettings({
+        ...savedRow,
+        qr_codes: Array.isArray(savedRow.qr_codes) ? savedRow.qr_codes : [],
+        banks: Array.isArray(savedRow.banks) ? savedRow.banks : [],
       });
-    } catch (error) {
-      console.error('Error saving payment settings:', error);
+
+      toast({ title: 'Settings Saved', description: 'Payment settings saved successfully.' });
+    } catch (err: any) {
+      console.error('savePaymentSettings error:', err);
       toast({
-        title: "Save Error",
-        description: "Failed to save payment settings.",
-        variant: "destructive",
+        title: 'Save Error',
+        description: err?.message || 'Failed to save payment settings.',
+        variant: 'destructive',
       });
     }
   };
 
-  // Handle order actions (approve/reject)
+  /** ---------- Orders approve/reject ---------- */
   const handleOrderAction = async (orderId: string, action: 'approved' | 'rejected') => {
     try {
       const { error } = await supabase
         .from('payment_orders')
-        .update({
-          status: action,
-          reviewed_at: new Date().toISOString()
-        })
+        .update({ status: action, reviewed_at: new Date().toISOString() })
         .eq('id', orderId);
 
       if (error) throw error;
 
-      // If approved, trigger enrollment
       if (action === 'approved') {
         const order = paymentOrders.find(o => o.id === orderId);
         if (order) {
-          // First, check if user exists, if not create one
+          // ensure user exists (best-effort)
           let { data: existingUser } = await supabase
             .from('users')
             .select('id')
@@ -329,211 +472,156 @@ const PaymentManager: React.FC = () => {
           let userId = existingUser?.id;
 
           if (!existingUser) {
-            // Create a new user account
             const { data: newUser, error: userError } = await supabase
               .from('users')
               .insert({
                 email: order.student_email,
                 name: order.student_name,
                 role: 'student',
-                password: 'temporary123' // They can change this when they log in
+                password: 'temporary123',
               })
               .select('id')
               .single();
 
             if (userError || !newUser) {
-              console.error('Error creating user:', userError);
               toast({
-                title: "Warning",
-                description: "Payment approved but failed to create user account. Please create manually.",
-                variant: "destructive",
+                title: 'Warning',
+                description: 'Payment approved, but user creation failed; enroll manually.',
+                variant: 'destructive',
               });
-              return;
+            } else {
+              userId = newUser.id;
             }
-            userId = newUser.id;
           }
 
-          // Create enrollment request with actual user ID
-          const { error: enrollmentError } = await supabase
-            .from('enrollment_requests')
-            .insert([{
-              user_id: userId,
-              course_id: order.course_id,
-              course_title: order.course_title,
-              user_name: order.student_name,
-              user_email: order.student_email,
-              status: 'approved'
-            }]);
-
-          if (enrollmentError) {
-            console.error('Error creating enrollment request:', enrollmentError);
-            toast({
-              title: "Warning",
-              description: "Payment approved but failed to enroll student. Please enroll manually.",
-              variant: "destructive",
-            });
-          } else {
-            toast({
-              title: "Order Approved",
-              description: "Student has been enrolled automatically.",
-            });
+          if (userId) {
+            const { error: enrErr } = await supabase
+              .from('enrollment_requests')
+              .insert([
+                {
+                  user_id: userId,
+                  course_id: order.course_id,
+                  course_title: order.course_title,
+                  user_name: order.student_name,
+                  user_email: order.student_email,
+                  status: 'approved',
+                },
+              ]);
+            if (enrErr) {
+              toast({
+                title: 'Warning',
+                description: 'Payment approved but enrollment failed; enroll manually.',
+                variant: 'destructive',
+              });
+            } else {
+              toast({ title: 'Order Approved', description: 'Student enrolled automatically.' });
+            }
           }
         }
       } else {
-        toast({
-          title: "Order Updated",
-          description: `Order has been ${action}.`,
-        });
+        toast({ title: 'Order Updated', description: `Order has been ${action}.` });
       }
 
       await loadPaymentOrders();
-
-      toast({
-        title: `Payment ${action.charAt(0).toUpperCase() + action.slice(1)}`,
-        description: `Payment has been ${action} successfully.${action === 'approved' ? ' Enrollment request created.' : ''}`,
-      });
-
       setShowOrderDetails(false);
-    } catch (error) {
-      console.error('Error updating payment order:', error);
-      toast({
-        title: "Update Error",
-        description: "Failed to update payment status.",
-        variant: "destructive",
-      });
+    } catch (err) {
+      console.error(err);
+      toast({ title: 'Update Error', description: 'Failed to update payment order.', variant: 'destructive' });
     }
   };
 
-  // Add new payment field
+  /** ---------- Fields add/delete ---------- */
   const addPaymentField = async () => {
     if (!newField.field_name || !newField.field_label) {
-      toast({
-        title: "Missing Information",
-        description: "Please enter field name and label.",
-        variant: "destructive",
-      });
+      toast({ title: 'Missing Information', description: 'Enter field name & label.', variant: 'destructive' });
       return;
     }
-
     try {
-      const { error } = await supabase
-        .from('payment_fields')
-        .insert([{
+      const { error } = await supabase.from('payment_fields').insert([
+        {
           field_name: newField.field_name!,
           field_label: newField.field_label!,
           field_type: newField.field_type!,
           is_required: newField.is_required!,
-          field_order: paymentFields.length
-        }]);
-
+          field_order: paymentFields.length,
+        },
+      ]);
       if (error) throw error;
-
       await loadPaymentFields();
-      setNewField({
-        field_type: 'text',
-        is_required: false,
-        field_order: 0
-      });
-
-      toast({
-        title: "Field Added",
-        description: "Payment field has been added successfully.",
-      });
-    } catch (error) {
-      console.error('Error adding payment field:', error);
-      toast({
-        title: "Add Error",
-        description: "Failed to add payment field.",
-        variant: "destructive",
-      });
+      setNewField({ field_type: 'text', is_required: false, field_order: 0 });
+      toast({ title: 'Field Added', description: 'Custom field added.' });
+    } catch (err) {
+      console.error(err);
+      toast({ title: 'Add Error', description: 'Failed to add field.', variant: 'destructive' });
     }
   };
 
-  // Delete payment field
   const deletePaymentField = async (fieldId: string) => {
     try {
-      const { error } = await supabase
-        .from('payment_fields')
-        .delete()
-        .eq('id', fieldId);
-
+      const { error } = await supabase.from('payment_fields').delete().eq('id', fieldId);
       if (error) throw error;
-
       await loadPaymentFields();
-
-      toast({
-        title: "Field Deleted",
-        description: "Payment field has been deleted successfully.",
-      });
-    } catch (error) {
-      console.error('Error deleting payment field:', error);
-      toast({
-        title: "Delete Error",
-        description: "Failed to delete payment field.",
-        variant: "destructive",
-      });
+      toast({ title: 'Field Deleted', description: 'Custom field deleted.' });
+    } catch (err) {
+      console.error(err);
+      toast({ title: 'Delete Error', description: 'Failed to delete field.', variant: 'destructive' });
     }
   };
 
-  // Calculate statistics
-  const pendingOrders = paymentOrders.filter(order => order.status === 'pending');
-  const approvedToday = paymentOrders.filter(order => 
-    order.status === 'approved' && 
-    order.reviewed_at && 
-    new Date(order.reviewed_at).toDateString() === new Date().toDateString()
+  /** ---------- Derived ---------- */
+  const pendingOrders = paymentOrders.filter(o => o.status === 'pending');
+  const approvedToday = paymentOrders.filter(
+    o => o.status === 'approved' && o.reviewed_at && new Date(o.reviewed_at).toDateString() === new Date().toDateString(),
   ).length;
 
+  /** ---------- Render ---------- */
   return (
     <div className="space-y-6">
       <Tabs defaultValue="orders" className="w-full">
-        <TabsList className="grid w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="orders">Payment Orders</TabsTrigger>
           <TabsTrigger value="settings">Payment Settings</TabsTrigger>
+          <TabsTrigger value="coupons">Coupons</TabsTrigger>
         </TabsList>
 
+        {/* ---------------- ORDERS ---------------- */}
         <TabsContent value="orders" className="space-y-6">
-          {/* Statistics Cards */}
+          {/* Stats */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardHeader className="flex items-center justify-between pb-2">
                 <CardTitle className="text-sm font-medium">Pending Orders</CardTitle>
                 <Users className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{pendingOrders.length}</div>
-              </CardContent>
+              <CardContent><div className="text-2xl font-bold">{pendingOrders.length}</div></CardContent>
             </Card>
+
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardHeader className="flex items-center justify-between pb-2">
                 <CardTitle className="text-sm font-medium">Total Orders</CardTitle>
                 <DollarSign className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{paymentOrders.length}</div>
-              </CardContent>
+              <CardContent><div className="text-2xl font-bold">{paymentOrders.length}</div></CardContent>
             </Card>
+
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardHeader className="flex items-center justify-between pb-2">
                 <CardTitle className="text-sm font-medium">Approved Today</CardTitle>
                 <Calendar className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{approvedToday}</div>
-              </CardContent>
+              <CardContent><div className="text-2xl font-bold">{approvedToday}</div></CardContent>
             </Card>
           </div>
 
-          {/* Pending Orders */}
+          {/* Pending list */}
           <Card>
-            <CardHeader>
-              <CardTitle>Pending Payment Orders</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Pending Payment Orders</CardTitle></CardHeader>
             <CardContent>
               {pendingOrders.length === 0 ? (
                 <p className="text-center text-muted-foreground py-4">No pending orders</p>
               ) : (
                 <div className="space-y-4">
-                  {pendingOrders.map((order) => (
+                  {pendingOrders.map(order => (
                     <div key={order.id} className="flex items-center justify-between p-4 border rounded-lg">
                       <div className="flex-1">
                         <div className="grid grid-cols-2 gap-4">
@@ -550,33 +638,16 @@ const PaymentManager: React.FC = () => {
                           </div>
                         </div>
                       </div>
+
                       <div className="flex gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setSelectedOrder(order);
-                            setShowOrderDetails(true);
-                          }}
-                        >
-                          <Eye className="w-4 h-4 mr-2" />
-                          View
+                        <Button variant="outline" size="sm" onClick={() => { setSelectedOrder(order); setShowOrderDetails(true); }}>
+                          <Eye className="w-4 h-4 mr-2" /> View
                         </Button>
-                        <Button
-                          variant="default"
-                          size="sm"
-                          onClick={() => handleOrderAction(order.id, 'approved')}
-                        >
-                          <CheckCircle className="w-4 h-4 mr-2" />
-                          Approve
+                        <Button size="sm" onClick={() => handleOrderAction(order.id, 'approved')}>
+                          <CheckCircle className="w-4 h-4 mr-2" /> Approve
                         </Button>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => handleOrderAction(order.id, 'rejected')}
-                        >
-                          <XCircle className="w-4 h-4 mr-2" />
-                          Reject
+                        <Button variant="destructive" size="sm" onClick={() => handleOrderAction(order.id, 'rejected')}>
+                          <XCircle className="w-4 h-4 mr-2" /> Reject
                         </Button>
                       </div>
                     </div>
@@ -586,22 +657,18 @@ const PaymentManager: React.FC = () => {
             </CardContent>
           </Card>
 
-          {/* Recent Orders */}
+          {/* Recent (non-pending) */}
           <Card>
-            <CardHeader>
-              <CardTitle>Recent Orders</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Recent Orders</CardTitle></CardHeader>
             <CardContent>
               <div className="space-y-2">
-                {paymentOrders.filter(order => order.status !== 'pending').slice(0, 10).map((order) => (
+                {paymentOrders.filter(o => o.status !== 'pending').slice(0, 10).map(order => (
                   <div key={order.id} className="flex items-center justify-between p-3 bg-muted rounded-lg">
                     <div>
                       <p className="font-medium">{order.course_title}</p>
                       <p className="text-sm text-muted-foreground">{order.student_name}</p>
                     </div>
-                    <Badge variant={order.status === 'approved' ? 'default' : 'destructive'}>
-                      {order.status}
-                    </Badge>
+                    <Badge variant={order.status === 'approved' ? 'default' : 'destructive'}>{order.status}</Badge>
                   </div>
                 ))}
               </div>
@@ -609,65 +676,53 @@ const PaymentManager: React.FC = () => {
           </Card>
         </TabsContent>
 
+        {/* ---------------- SETTINGS ---------------- */}
         <TabsContent value="settings" className="space-y-6">
+          {/* Instructions */}
           <Card>
-            <CardHeader>
-              <CardTitle>Payment Instructions</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Payment Instructions</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              <div>
-                <Label htmlFor="instructions">Instructions for Students</Label>
-                <Textarea
-                  id="instructions"
-                  placeholder="Enter payment instructions..."
-                  value={paymentSettings.instructions || ''}
-                  onChange={(e) => setPaymentSettings(prev => ({ ...prev, instructions: e.target.value }))}
-                  rows={4}
-                />
-              </div>
+              <Label htmlFor="instructions">Instructions for Students</Label>
+              <Textarea
+                id="instructions"
+                rows={4}
+                placeholder="Tell students how to pay, what to include, etc."
+                value={paymentSettings.instructions || ''}
+                onChange={e => setPaymentSettings(prev => ({ ...prev, instructions: e.target.value }))}
+              />
             </CardContent>
           </Card>
 
+          {/* Legacy QR uploader */}
           <Card>
-            <CardHeader>
-              <CardTitle>QR Code Payment</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>QR Code (Legacy Single)</CardTitle></CardHeader>
             <CardContent className="space-y-4">
               <div>
-                <Label htmlFor="qr-upload">Upload QR Code (Legacy)</Label>
-                <Input
-                  id="qr-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={handleQRCodeUpload}
-                />
+                <Label htmlFor="qr-upload">Upload QR Image</Label>
+                <Input id="qr-upload" type="file" accept="image/*" onChange={handleQRCodeUpload} />
               </div>
+
               {paymentSettings.qr_code_image_url && (
                 <div>
                   <Label>Current QR Code:</Label>
-                  <img
-                    src={paymentSettings.qr_code_image_url}
-                    alt="Payment QR Code"
-                    className="mt-2 max-w-xs border rounded-lg"
-                  />
+                  <img src={paymentSettings.qr_code_image_url} alt="QR" className="mt-2 max-w-xs border rounded-lg" />
                 </div>
               )}
             </CardContent>
           </Card>
 
+          {/* Multiple QR codes */}
           <Card>
-            <CardHeader>
-              <CardTitle>Multiple QR Codes</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Multiple QR Codes</CardTitle></CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <Label htmlFor="qr-name">QR Code Name</Label>
                   <Input
                     id="qr-name"
-                    placeholder="e.g. Bank Transfer"
+                    placeholder="e.g. WavePay"
                     value={newQRCode.name}
-                    onChange={(e) => setNewQRCode(prev => ({ ...prev, name: e.target.value }))}
+                    onChange={e => setNewQRCode(prev => ({ ...prev, name: e.target.value }))}
                   />
                 </div>
                 <div>
@@ -676,43 +731,53 @@ const PaymentManager: React.FC = () => {
                     id="qr-description"
                     placeholder="e.g. For bank transfers"
                     value={newQRCode.description}
-                    onChange={(e) => setNewQRCode(prev => ({ ...prev, description: e.target.value }))}
+                    onChange={e => setNewQRCode(prev => ({ ...prev, description: e.target.value }))}
                   />
                 </div>
               </div>
-              <div>
-                <Label htmlFor="multiple-qr-upload">Upload QR Code Image</Label>
-                <Input
-                  id="multiple-qr-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={handleMultipleQRCodeUpload}
-                />
+
+              <div className="space-y-2">
+                <Label>Upload QR Code Image</Label>
+                <div className="flex items-center gap-3">
+                  <Input
+                    ref={qrFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleMultipleQRCodePick}
+                  />
+                  <Button type="button" variant="outline" onClick={() => qrFileInputRef.current?.click()}>
+                    <Upload className="w-4 h-4 mr-2" />
+                    Choose Image
+                  </Button>
+                  <span className="text-sm text-muted-foreground truncate">
+                    {qrTempFile ? qrTempFile.name : 'No file selected'}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground">Recommended square PNG/JPG.</p>
               </div>
-              
+
+              <Button
+                onClick={handleAddQRCode}
+                disabled={!newQRCode.name || !qrTempFile || isUploadingQR}
+                className="w-full"
+              >
+                {isUploadingQR ? 'Adding...' : (<><Plus className="w-4 h-4 mr-2" />Add QR Code</>)}
+              </Button>
+
               {paymentSettings.qr_codes && paymentSettings.qr_codes.length > 0 && (
                 <div className="space-y-2">
                   <Label>Current QR Codes:</Label>
-                  {paymentSettings.qr_codes.map((qr, index) => (
-                    <div key={index} className="flex items-center justify-between p-3 bg-muted rounded-lg">
-                      <div className="flex items-center space-x-3">
-                        <img
-                          src={qr.image_url}
-                          alt={qr.name}
-                          className="w-16 h-16 object-cover border rounded"
-                        />
+                  {paymentSettings.qr_codes.map((qr, idx) => (
+                    <div key={idx} className="flex items-center justify-between p-3 bg-muted rounded-lg">
+                      <div className="flex items-center gap-3">
+                        <img src={qr.image_url} alt={qr.name} className="w-16 h-16 object-cover border rounded" />
                         <div>
                           <p className="font-medium">{qr.name}</p>
-                          {qr.description && (
-                            <p className="text-sm text-muted-foreground">{qr.description}</p>
-                          )}
+                          {qr.description && <p className="text-sm text-muted-foreground">{qr.description}</p>}
                         </div>
                       </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => removeQRCode(index)}
-                      >
+                      <Button variant="outline" size="sm" onClick={() => removeQRCode(idx)}>
                         <Trash2 className="w-4 h-4" />
                       </Button>
                     </div>
@@ -722,45 +787,97 @@ const PaymentManager: React.FC = () => {
             </CardContent>
           </Card>
 
+          {/* Multiple Banks */}
           <Card>
-            <CardHeader>
-              <CardTitle>Bank Details</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Bank Accounts (Multiple)</CardTitle></CardHeader>
             <CardContent className="space-y-4">
-              <div>
-                <Label htmlFor="bank-name">Bank Name</Label>
-                <Input
-                  id="bank-name"
-                  placeholder="Enter bank name"
-                  value={paymentSettings.bank_name || ''}
-                  onChange={(e) => setPaymentSettings(prev => ({ ...prev, bank_name: e.target.value }))}
-                />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <Label htmlFor="bank-name">Bank Name</Label>
+                  <Input
+                    id="bank-name"
+                    placeholder="e.g. KBZ"
+                    value={bankDraft.bank_name}
+                    onChange={e => setBankDraft(prev => ({ ...prev, bank_name: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="acc-name">Account Name</Label>
+                  <Input
+                    id="acc-name"
+                    placeholder="e.g. John Doe"
+                    value={bankDraft.account_name}
+                    onChange={e => setBankDraft(prev => ({ ...prev, account_name: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="acc-no">Account Number</Label>
+                  <Input
+                    id="acc-no"
+                    placeholder="e.g. 123-456-789"
+                    value={bankDraft.account_number}
+                    onChange={e => setBankDraft(prev => ({ ...prev, account_number: e.target.value }))}
+                  />
+                </div>
               </div>
-              <div>
-                <Label htmlFor="account-name">Account Name</Label>
-                <Input
-                  id="account-name"
-                  placeholder="Enter account holder name"
-                  value={paymentSettings.account_name || ''}
-                  onChange={(e) => setPaymentSettings(prev => ({ ...prev, account_name: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label htmlFor="bank-account">Account Number</Label>
-                <Input
-                  id="bank-account"
-                  placeholder="Enter account number"
-                  value={paymentSettings.bank_account || ''}
-                  onChange={(e) => setPaymentSettings(prev => ({ ...prev, bank_account: e.target.value }))}
-                />
+              <Button onClick={addBank} className="w-full">
+                <Plus className="w-4 h-4 mr-2" /> Add Bank
+              </Button>
+
+              {paymentSettings.banks && paymentSettings.banks.length > 0 && (
+                <div className="space-y-2">
+                  <Label>Current Bank Accounts:</Label>
+                  {paymentSettings.banks.map((b, idx) => (
+                    <div key={`${b.bank_name}-${idx}`} className="flex items-center justify-between p-3 bg-muted rounded-lg">
+                      <div className="text-sm">
+                        <p className="font-medium">{b.bank_name}</p>
+                        <p className="text-muted-foreground">Name: {b.account_name}</p>
+                        <p className="text-muted-foreground">Account: {b.account_number}</p>
+                      </div>
+                      <Button variant="outline" size="sm" onClick={() => removeBank(idx)}>
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Legacy single bank */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
+                <div>
+                  <Label htmlFor="legacy-bank-name">Legacy Bank Name</Label>
+                  <Input
+                    id="legacy-bank-name"
+                    value={paymentSettings.bank_name || ''}
+                    onChange={e => setPaymentSettings(prev => ({ ...prev, bank_name: e.target.value }))}
+                    placeholder="Optional legacy field"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="legacy-account-name">Legacy Account Name</Label>
+                  <Input
+                    id="legacy-account-name"
+                    value={paymentSettings.account_name || ''}
+                    onChange={e => setPaymentSettings(prev => ({ ...prev, account_name: e.target.value }))}
+                    placeholder="Optional legacy field"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="legacy-account-no">Legacy Account Number</Label>
+                  <Input
+                    id="legacy-account-no"
+                    value={paymentSettings.bank_account || ''}
+                    onChange={e => setPaymentSettings(prev => ({ ...prev, bank_account: e.target.value }))}
+                    placeholder="Optional legacy field"
+                  />
+                </div>
               </div>
             </CardContent>
           </Card>
 
+          {/* Custom fields */}
           <Card>
-            <CardHeader>
-              <CardTitle>Custom Payment Fields</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Custom Payment Fields</CardTitle></CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -769,7 +886,7 @@ const PaymentManager: React.FC = () => {
                     id="field-name"
                     placeholder="e.g. phone_number"
                     value={newField.field_name || ''}
-                    onChange={(e) => setNewField(prev => ({ ...prev, field_name: e.target.value }))}
+                    onChange={e => setNewField(prev => ({ ...prev, field_name: e.target.value }))}
                   />
                 </div>
                 <div>
@@ -778,47 +895,46 @@ const PaymentManager: React.FC = () => {
                     id="field-label"
                     placeholder="e.g. Phone Number"
                     value={newField.field_label || ''}
-                    onChange={(e) => setNewField(prev => ({ ...prev, field_label: e.target.value }))}
+                    onChange={e => setNewField(prev => ({ ...prev, field_label: e.target.value }))}
                   />
                 </div>
               </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label htmlFor="field-type">Field Type</Label>
+                  <Label>Field Type</Label>
                   <Select
                     value={newField.field_type}
-                    onValueChange={(value: 'text' | 'file' | 'select' | 'checkbox') => 
+                    onValueChange={(value: 'text' | 'file' | 'select' | 'checkbox') =>
                       setNewField(prev => ({ ...prev, field_type: value }))
                     }
                   >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="text">Text Input</SelectItem>
-                      <SelectItem value="file">File Upload</SelectItem>
+                      <SelectItem value="text">Text</SelectItem>
+                      <SelectItem value="file">File</SelectItem>
                       <SelectItem value="select">Dropdown</SelectItem>
                       <SelectItem value="checkbox">Checkbox</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="flex items-center space-x-2 pt-8">
+                <div className="flex items-center gap-2 pt-8">
                   <Checkbox
                     id="required"
-                    checked={newField.is_required}
-                    onCheckedChange={(checked) => setNewField(prev => ({ ...prev, is_required: !!checked }))}
+                    checked={!!newField.is_required}
+                    onCheckedChange={checked => setNewField(prev => ({ ...prev, is_required: !!checked }))}
                   />
                   <Label htmlFor="required">Required</Label>
                 </div>
               </div>
+
               <Button onClick={addPaymentField} className="w-full">
-                <Plus className="w-4 h-4 mr-2" />
-                Add Field
+                <Plus className="w-4 h-4 mr-2" /> Add Field
               </Button>
-              
+
               <div className="space-y-2">
                 <Label>Current Fields:</Label>
-                {paymentFields.map((field) => (
+                {paymentFields.map(field => (
                   <div key={field.id} className="flex items-center justify-between p-3 bg-muted rounded-lg">
                     <div>
                       <p className="font-medium">{field.field_label}</p>
@@ -826,11 +942,7 @@ const PaymentManager: React.FC = () => {
                         {field.field_type} {field.is_required && '(Required)'}
                       </p>
                     </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => deletePaymentField(field.id)}
-                    >
+                    <Button variant="outline" size="sm" onClick={() => deletePaymentField(field.id)}>
                       <Trash2 className="w-4 h-4" />
                     </Button>
                   </div>
@@ -839,50 +951,183 @@ const PaymentManager: React.FC = () => {
             </CardContent>
           </Card>
 
-          <Button onClick={savePaymentSettings} className="w-full">
-            Save Payment Settings
-          </Button>
+          <Button onClick={savePaymentSettings} className="w-full">Save Payment Settings</Button>
+        </TabsContent>
+
+        {/* ---------------- COUPONS ---------------- */}
+        <TabsContent value="coupons" className="space-y-6">
+          <Card>
+            <CardHeader><CardTitle>Create Coupon</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <Label>Code</Label>
+                  <Input
+                    value={newCoupon.code}
+                    onChange={e => setNewCoupon(s => ({ ...s, code: e.target.value }))}
+                    placeholder="e.g. SAVE25"
+                  />
+                </div>
+                <div>
+                  <Label>Type</Label>
+                  <Select
+                    value={newCoupon.type}
+                    onValueChange={(v: CouponType) => setNewCoupon(s => ({ ...s, type: v }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="percent">Percent (%)</SelectItem>
+                      <SelectItem value="amount">Amount (MMK)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Value</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={newCoupon.value}
+                    onChange={e => setNewCoupon(s => ({ ...s, value: e.target.value === '' ? '' : Number(e.target.value) }))}
+                    placeholder={newCoupon.type === 'percent' ? 'e.g. 25' : 'e.g. 5000'}
+                  />
+                </div>
+                <div>
+                  <Label>Scope</Label>
+                  <Select
+                    value={newCoupon.scope}
+                    onValueChange={(v: CouponScope) =>
+                      setNewCoupon(s => ({ ...s, scope: v, course_id: v === 'global' ? '' : s.course_id }))
+                    }
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="global">All Courses</SelectItem>
+                      <SelectItem value="course">Specific Course</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {newCoupon.scope === 'course' && (
+                  <div>
+                    <Label>Course</Label>
+                    <Select
+                      value={newCoupon.course_id}
+                      onValueChange={(v: string) => setNewCoupon(s => ({ ...s, course_id: v }))}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Select a course" /></SelectTrigger>
+                      <SelectContent>
+                        {coursesForCoupons.map(c => (
+                          <SelectItem key={c.id} value={c.id}>{c.title}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                <div>
+                  <Label>Max Uses (optional)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={newCoupon.max_uses}
+                    onChange={e => setNewCoupon(s => ({ ...s, max_uses: e.target.value === '' ? '' : Number(e.target.value) }))}
+                    placeholder="Unlimited if empty"
+                  />
+                </div>
+                <div>
+                  <Label>Valid From (optional)</Label>
+                  <Input
+                    type="datetime-local"
+                    value={newCoupon.valid_from}
+                    onChange={e => setNewCoupon(s => ({ ...s, valid_from: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <Label>Valid To (optional)</Label>
+                  <Input
+                    type="datetime-local"
+                    value={newCoupon.valid_to}
+                    onChange={e => setNewCoupon(s => ({ ...s, valid_to: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <Button onClick={addCoupon} className="w-full">
+                <Plus className="w-4 h-4 mr-2" /> Add Coupon
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader><CardTitle>Existing Coupons</CardTitle></CardHeader>
+            <CardContent className="space-y-2">
+              {coupons.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No coupons yet.</p>
+              ) : (
+                coupons.map(c => (
+                  <div key={c.id} className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 p-3 border rounded-lg">
+                    <div className="space-y-1">
+                      <div className="font-medium">{c.code} {c.active ? '' : '(inactive)'}</div>
+                      <div className="text-sm text-muted-foreground">
+                        {c.type === 'percent' ? `${c.value}% off` : `${Intl.NumberFormat('en-US').format(Number(c.value))} MMK off`} · {c.scope}
+                        {c.scope === 'course' && c.course_id ? ` · course: ${c.course_id}` : ''}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        Uses: {c.used_count}{c.max_uses ? ` / ${c.max_uses}` : ''} ·
+                        {c.valid_from ? ` from ${new Date(c.valid_from).toLocaleString()}` : ''}{c.valid_to ? ` to ${new Date(c.valid_to).toLocaleString()}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => toggleCoupon(c.id, !c.active)}>
+                        {c.active ? 'Disable' : 'Enable'}
+                      </Button>
+                      <Button variant="destructive" size="sm" onClick={() => deleteCoupon(c.id)}>
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
 
-      {/* Order Details Dialog */}
+      {/* Order Details */}
       <Dialog open={showOrderDetails} onOpenChange={setShowOrderDetails}>
         <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Payment Order Details</DialogTitle>
-          </DialogHeader>
+          <DialogHeader><DialogTitle>Payment Order Details</DialogTitle></DialogHeader>
           {selectedOrder && (
             <div className="space-y-4">
               <div>
                 <h3 className="font-semibold text-lg">{selectedOrder.course_title}</h3>
                 <p className="text-muted-foreground">Price: {selectedOrder.course_price}</p>
               </div>
-              
+
               <div className="space-y-2">
-                <h4 className="font-medium">Student Information:</h4>
+                <h4 className="font-medium">Student:</h4>
                 <p><strong>Name:</strong> {selectedOrder.student_name}</p>
                 <p><strong>Email:</strong> {selectedOrder.student_email}</p>
                 <p><strong>Phone:</strong> {selectedOrder.student_phone || 'Not provided'}</p>
               </div>
 
               <div className="space-y-2">
-                <h4 className="font-medium">Payment Details:</h4>
-                <p><strong>Submitted:</strong> {new Date(selectedOrder.submitted_at).toLocaleString()}</p>
-                <p><strong>Status:</strong> 
-                  <Badge className="ml-2" variant={selectedOrder.status === 'approved' ? 'default' : selectedOrder.status === 'rejected' ? 'destructive' : 'secondary'}>
+                <h4 className="font-medium">Payment:</h4>
+                <p>
+                  <strong>Status:</strong>{' '}
+                  <Badge className="ml-2" variant={
+                    selectedOrder.status === 'approved' ? 'default' :
+                    selectedOrder.status === 'rejected' ? 'destructive' : 'secondary'
+                  }>
                     {selectedOrder.status}
                   </Badge>
                 </p>
-                {selectedOrder.reviewed_at && (
-                  <p><strong>Reviewed:</strong> {new Date(selectedOrder.reviewed_at).toLocaleString()}</p>
-                )}
+                <p><strong>Submitted:</strong> {new Date(selectedOrder.submitted_at).toLocaleString()}</p>
+                {selectedOrder.reviewed_at && <p><strong>Reviewed:</strong> {new Date(selectedOrder.reviewed_at).toLocaleString()}</p>}
               </div>
 
               {selectedOrder.additional_data && Object.keys(selectedOrder.additional_data).length > 0 && (
                 <div className="space-y-2">
-                  <h4 className="font-medium">Additional Information:</h4>
-                  {Object.entries(selectedOrder.additional_data).map(([key, value]) => (
-                    <p key={key}><strong>{key}:</strong> {String(value)}</p>
+                  <h4 className="font-medium">Additional Info:</h4>
+                  {Object.entries(selectedOrder.additional_data).map(([k, v]) => (
+                    <p key={k}><strong>{k}:</strong> {String(v)}</p>
                   ))}
                 </div>
               )}
@@ -894,33 +1139,24 @@ const PaymentManager: React.FC = () => {
                     src={selectedOrder.payment_proof_url}
                     alt="Payment Proof"
                     className="max-w-full h-auto border rounded-lg"
-                    onError={(e) => {
-                      console.error('Failed to load payment proof image:', selectedOrder.payment_proof_url);
-                      e.currentTarget.style.display = 'none';
-                    }}
+                    onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
                   />
                   <p className="text-xs text-muted-foreground">
-                    If image doesn't load, <a href={selectedOrder.payment_proof_url} target="_blank" rel="noopener noreferrer" className="underline">click here to view</a>
+                    If image doesn't load,{' '}
+                    <a className="underline" href={selectedOrder.payment_proof_url} target="_blank" rel="noopener noreferrer">
+                      open in new tab
+                    </a>
                   </p>
                 </div>
               )}
 
               {selectedOrder.status === 'pending' && (
-                <div className="flex space-x-2 pt-4">
-                  <Button
-                    onClick={() => handleOrderAction(selectedOrder.id, 'approved')}
-                    className="flex-1"
-                  >
-                    <CheckCircle className="w-4 h-4 mr-2" />
-                    Approve
+                <div className="flex gap-2 pt-4">
+                  <Button className="flex-1" onClick={() => handleOrderAction(selectedOrder.id, 'approved')}>
+                    <CheckCircle className="w-4 h-4 mr-2" /> Approve
                   </Button>
-                  <Button
-                    variant="destructive"
-                    onClick={() => handleOrderAction(selectedOrder.id, 'rejected')}
-                    className="flex-1"
-                  >
-                    <XCircle className="w-4 h-4 mr-2" />
-                    Reject
+                  <Button className="flex-1" variant="destructive" onClick={() => handleOrderAction(selectedOrder.id, 'rejected')}>
+                    <XCircle className="w-4 h-4 mr-2" /> Reject
                   </Button>
                 </div>
               )}

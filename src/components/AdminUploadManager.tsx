@@ -70,7 +70,7 @@ const AdminUploadManager = () => {
   ]);
 
   const handleUpload = () => {
-    console.log('Uploading:', uploadData);
+    
     
     const newFile: UploadedFile = {
       id: uploadedFiles.length + 1,

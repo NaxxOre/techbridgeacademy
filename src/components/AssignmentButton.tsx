@@ -1,7 +1,6 @@
-
-import React from 'react';
-import { Button } from '@/components/ui/button';
-import { useNavigate } from 'react-router-dom';
+import React from "react";
+import { Button } from "@/components/ui/button";
+import { useNavigate } from "react-router-dom";
 
 interface AssignmentButtonProps {
   courseId: string;
@@ -10,22 +9,24 @@ interface AssignmentButtonProps {
   assignmentTitle: string;
 }
 
-const AssignmentButton = ({ courseId, moduleId, assignmentId, assignmentTitle }: AssignmentButtonProps) => {
+const AssignmentButton: React.FC<AssignmentButtonProps> = ({
+  courseId,
+  moduleId,
+  assignmentId,
+  assignmentTitle,
+}) => {
   const navigate = useNavigate();
 
   const handleViewAssignment = () => {
-    console.log('Navigating to assignment:', { courseId, moduleId, assignmentId });
-    navigate(`/course/${courseId}/assignment/${assignmentId}`, { 
-      state: { 
-        moduleId, 
-        assignmentTitle,
-        assignmentId 
-      } 
+    // Optional debug
+    
+    navigate(`/course/${courseId}/assignment/${assignmentId}`, {
+      state: { moduleId, assignmentTitle, assignmentId },
     });
   };
 
   return (
-    <Button 
+    <Button
       onClick={handleViewAssignment}
       className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-xl"
     >

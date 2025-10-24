@@ -181,12 +181,7 @@ const CourseCard = ({ course }: CourseCardProps) => {
 
   // Determine the image source - use thumbnail if available, otherwise use the image field
   const getImageSrc = () => {
-    console.log('Course image data:', { 
-      thumbnail: course.thumbnail, 
-      image: course.image, 
-      originalId: course.originalId,
-      id: course.id 
-    });
+    
     
     // Priority order: thumbnail > image as URL > constructed Unsplash URL
     if (course.thumbnail) {
@@ -220,7 +215,7 @@ const CourseCard = ({ course }: CourseCardProps) => {
           alt={course.title}
           className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-300"
           onError={(e) => {
-            console.log('Image failed to load:', getImageSrc());
+            
             // Fallback to a placeholder image if the image fails to load
             e.currentTarget.src = 'https://images.unsplash.com/photo-1461749280684-dccba630e2f6?w=400&h=200&fit=crop';
           }}

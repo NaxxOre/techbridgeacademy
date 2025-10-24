@@ -62,7 +62,7 @@ const CourseContentManager = () => {
   });
 
   const handleAddContent = () => {
-    console.log('Adding content:', newContent);
+    
     
     toast({
       title: "Content added successfully!",

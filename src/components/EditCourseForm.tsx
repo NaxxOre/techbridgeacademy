@@ -46,7 +46,7 @@ const EditCourseForm = ({ course, onClose, onUpdate }: EditCourseFormProps) => {
       requirements: formData.requirements.split('\n').filter(item => item.trim() !== '')
     };
     
-    console.log('Updating course:', { id: course.id, ...updatedCourse });
+    
     onUpdate(updatedCourse);
     
     toast({

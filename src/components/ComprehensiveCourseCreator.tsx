@@ -11,6 +11,33 @@ import { useCourseContext, Course, Module, VideoContent, FileContent, Assignment
 import ModuleCreator from './ModuleCreator';
 import CourseLevelField from './CourseLevelField';
 
+/** UUID helper that works even when crypto.randomUUID() is unavailable */
+const safeId = (): string => {
+  // @ts-ignore
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    // @ts-ignore
+    return crypto.randomUUID();
+  }
+  // @ts-ignore
+  const c: Crypto | undefined = typeof crypto !== 'undefined' ? crypto : undefined;
+  if (c && typeof c.getRandomValues === 'function') {
+    const b = new Uint8Array(16);
+    c.getRandomValues(b);
+    b[6] = (b[6] & 0x0f) | 0x40; // v4
+    b[8] = (b[8] & 0x3f) | 0x80; // variant
+    const h = (n: number) => n.toString(16).padStart(2, '0');
+    return (
+      `${h(b[0])}${h(b[1])}${h(b[2])}${h(b[3])}-` +
+      `${h(b[4])}${h(b[5])}-` +
+      `${h(b[6])}${h(b[7])}-` +
+      `${h(b[8])}${h(b[9])}-` +
+      `${h(b[10])}${h(b[11])}${h(b[12])}${h(b[13])}${h(b[14])}${h(b[15])}`
+    );
+  }
+  const s4 = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).substring(1);
+  return `${s4()}${s4()}-${s4()}-${s4()}-${s4()}-${s4()}${s4()}${s4()}`;
+};
+
 const ComprehensiveCourseCreator = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -25,7 +52,7 @@ const ComprehensiveCourseCreator = () => {
     thumbnailPreview: '',
     price: '',
     duration: '',
-    level: '', // Add level field
+    level: '',
   });
 
   const [mediaData, setMediaData] = useState({
@@ -145,7 +172,7 @@ const ComprehensiveCourseCreator = () => {
     const totalAssignments = calculateTotalAssignments();
     
     const newCourse: Course = {
-      id: crypto.randomUUID(),
+      id: safeId(),
       title: courseData.title,
       description: courseData.description,
       category: courseData.category,
