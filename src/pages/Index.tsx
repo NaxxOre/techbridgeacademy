@@ -53,7 +53,7 @@ const Index = () => {
   const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
   const [activeDemo, setActiveDemo] = useState<DemoVideo | null>(null);
 
-  // animations
+  // animationsfixed
   useEffect(() => {
     const observer = new IntersectionObserver(
       entries => {
