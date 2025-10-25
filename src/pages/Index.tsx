@@ -85,7 +85,8 @@ const Index = () => {
                 'I landed my dream job after completing the Full Stack Web Development course. The hands-on projects were invaluable!',
               image:
                 'https://images.unsplash.com/photo-1494790108377-be9c29b2933e?w=150&h=150&fit=crop&crop=face',
-              _key: 'default-alice'
+              _key: 'default-alice',
+              rating: 5
             },
             {
               name: 'Bob Williams',
@@ -94,7 +95,8 @@ const Index = () => {
                 'The Python for Data Science course gave me the skills I needed to excel in my career. The instructors were top-notch.',
               image:
                 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&h=150&fit=crop&crop=face',
-              _key: 'default-bob'
+              _key: 'default-bob',
+              rating: 5
             },
             {
               name: 'Charlie Brown',
@@ -103,15 +105,22 @@ const Index = () => {
                 "The Digital Marketing Mastery course helped me boost my company's online presence. I highly recommend it!",
               image:
                 'https://images.unsplash.com/photo-1507038366474-b631f05339e7?w=150&h=150&fit=crop&crop=face',
-              _key: 'default-charlie'
+              _key: 'default-charlie',
+              rating: 5
             }
           ]);
         } else {
           setTestimonials(
-            data.map((t: any) => ({ ...t, _key: String(t.id ?? `${t.name}-${t.created_at ?? ''}`) }))
+            data.map((t: any) => ({
+              ...t,
+              _key: String(t.id ?? `${t.name}-${t.created_at ?? ''}`),
+              rating: typeof t.rating === 'number' ? t.rating : 5
+            }))
           );
         }
-      } catch {/* ignore */}
+      } catch {
+        // ignore and keep defaults
+      }
     };
     void loadReviews();
   }, []);
@@ -246,11 +255,7 @@ const Index = () => {
               isVisible.stats ? 'translate-x-0 opacity-100' : 'translate-x-20 opacity-0'
             }`}
           >
-            {[
-              { label: 'Courses', value: `${courses.length}+`, icon: BookOpen, description: 'Wide range of professional courses' },
-              { label: 'Scheduled Modules', value: 'Detailed', icon: Calendar, description: 'Well-structured learning paths' },
-              { label: 'Learning System', value: 'Interactive', icon: Target, description: 'Hands-on practical learning' }
-            ].map(stat => (
+            {stats.map(stat => (
               <div key={stat.label} className="text-center">
                 <div className="w-12 h-12 sm:w-16 sm:h-16 bg-[#191970] rounded-full flex items-center justify-center mx-auto mb-4">
                   <stat.icon className="w-6 h-6 sm:w-8 sm:h-8 text-white" />
@@ -339,6 +344,63 @@ const Index = () => {
           >
             {transformedCourses.slice(0, 6).map(course => (
               <CourseCard key={course._key} course={course} />
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Testimonials / Reviews */}
+      <section className="py-12 sm:py-16" id="testimonials" data-animate>
+        <div className="container mx-auto px-4">
+          <h2
+            className={`text-3xl sm:text-4xl font-bold text-foreground text-center mb-8 sm:mb-12 transition-all duration-1000 ${
+              isVisible.testimonials ? 'translate-y-0 opacity-100' : 'translate-y-10 opacity-0'
+            }`}
+          >
+            What Our Students Say
+          </h2>
+
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 transition-all duration-1000 delay-300 ${
+              isVisible.testimonials ? 'translate-x-0 opacity-100' : 'translate-x-20 opacity-0'
+            }`}
+          >
+            {testimonials.map((t) => (
+              <Card key={t._key ?? t.id ?? t.name} className="border-border shadow-md rounded-2xl bg-card">
+                <CardContent className="p-4 sm:p-6">
+                  <div className="flex items-center mb-4">
+                    <img
+                      src={
+                        t.image ||
+                        'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&h=150&fit=crop&crop=face'
+                      }
+                      alt={t.name}
+                      className="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-cover mr-3 sm:mr-4"
+                      onError={(e: any) => {
+                        e.currentTarget.src =
+                          'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&h=150&fit=crop&crop=face';
+                      }}
+                    />
+                    <div>
+                      <p className="text-foreground font-semibold text-sm sm:text-base">{t.name}</p>
+                      <p className="text-muted-foreground text-xs sm:text-sm">{t.title}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center mb-2">
+                    {[...Array(5)].map((_, i) => (
+                      <Star
+                        key={i}
+                        className={`w-4 h-4 ${
+                          i < Math.round(t.rating ?? 5) ? 'text-yellow-400 fill-current' : 'text-gray-300'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  <p className="text-muted-foreground italic text-sm sm:text-base">"{t.quote}"</p>
+                </CardContent>
+              </Card>
             ))}
           </div>
         </div>
