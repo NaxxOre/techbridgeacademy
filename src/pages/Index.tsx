@@ -224,7 +224,7 @@ const Index = () => {
       <section id="demo" className="py-12 sm:py-16 bg-muted/50">
         <div className="container mx-auto px-4">
           <h2 className="text-3xl sm:text-4xl font-bold text-foreground text-center mb-6 sm:mb-10">
-            Platform Demo
+            What is Tech Bridge Academy Myanmar
           </h2>
 
           {activeDemo ? (
@@ -239,7 +239,7 @@ const Index = () => {
                   <h3 className="text-xl font-semibold">No demo video yet</h3>
                 </CardHeader>
                 <CardContent className="text-muted-foreground">
-                  Ask an admin to add one in <strong>Admin → DemoManager</strong>.
+                  Check your  <strong>Internet Connection!</strong>.
                 </CardContent>
               </Card>
             </div>
