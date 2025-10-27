@@ -262,9 +262,15 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
                     : "You must verify via Telegram before continuing."}
                 </div>
               </div>
-              <Button type="button" variant="outline" onClick={createVerification} disabled={tokenStatus === "pending"}>
-                {tokenStatus === "verified" && tokenEmail === email ? "Verified" : "Get Code"}
-              </Button>
+              <Button
+  type="button"
+  onClick={createVerification}
+  disabled={tokenStatus === "pending"}
+  className="bg-[#191970] hover:bg-[#2a2a7a] text-white disabled:opacity-50 disabled:cursor-not-allowed"
+>
+  {tokenStatus === "verified" && tokenEmail === email ? "Verified" : "Get Code"}
+</Button>
+
             </div>
 
             {token && tokenStatus !== "verified" && (
@@ -277,20 +283,27 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
                     className="font-mono text-xs"
                     onFocus={(e) => e.currentTarget.select()}
                   />
-                  <Button type="button" size="sm" variant="outline" onClick={onCopy}>
-                    {copied ? "Copied" : "Copy"}
-                  </Button>
+                  <Button
+  type="button"
+  size="sm"
+  onClick={onCopy}
+  className="bg-[#191970] hover:bg-[#2a2a7a] text-white"
+>
+  {copied ? "Copied" : "Copy"}
+</Button>
+
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => token && (window.location.href = deepLinkWithToken(token))}
-                  >
-                    Open Telegram & send code
-                  </Button>
+  type="button"
+  size="sm"
+  onClick={() => token && (window.location.href = deepLinkWithToken(token))}
+  className="bg-[#191970] hover:bg-[#2a2a7a] text-white"
+>
+  Open Telegram & send code
+</Button>
+
                   <span className="text-[11px] sm:ml-2">
                     Bot: <strong>@{BOT_USERNAME}</strong> (mobile deep link)
                   </span>
