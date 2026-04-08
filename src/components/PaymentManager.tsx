@@ -14,6 +14,7 @@ import {
 import { supabase } from '@/integrations/supabase/client';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
+import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
 /** ---------- Types ---------- */
 interface QRCode {
@@ -62,11 +63,21 @@ interface PaymentOrder {
   student_email: string;
   student_phone?: string;
   payment_proof_url?: string;
+  payment_proof_path?: string;
+  payment_proof_deleted_at?: string | null;
   additional_data?: Record<string, any>;
   status: 'pending' | 'approved' | 'rejected';
   submitted_at: string;
   reviewed_at?: string;
 }
+
+const derivePaymentProofPath = (order: PaymentOrder) => {
+  if (order.payment_proof_path) return order.payment_proof_path;
+  if (!order.payment_proof_url) return null;
+
+  const match = order.payment_proof_url.match(/payment-proofs\/([^?]+)/i);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+};
 
 /** Coupons */
 type CouponType = 'percent' | 'amount';
@@ -452,6 +463,7 @@ const PaymentManager: React.FC = () => {
   /** ---------- Orders approve/reject ---------- */
   const handleOrderAction = async (orderId: string, action: 'approved' | 'rejected') => {
     try {
+      const order = paymentOrders.find(o => o.id === orderId) || selectedOrder;
       const { error } = await supabase
         .from('payment_orders')
         .update({ status: action, reviewed_at: new Date().toISOString() })
@@ -460,7 +472,6 @@ const PaymentManager: React.FC = () => {
       if (error) throw error;
 
       if (action === 'approved') {
-        const order = paymentOrders.find(o => o.id === orderId);
         if (order) {
           // ensure user exists (best-effort)
           let { data: existingUser } = await supabase
@@ -495,18 +506,36 @@ const PaymentManager: React.FC = () => {
           }
 
           if (userId) {
-            const { error: enrErr } = await supabase
+            const { data: existingRequest } = await supabase
               .from('enrollment_requests')
-              .insert([
-                {
-                  user_id: userId,
-                  course_id: order.course_id,
-                  course_title: order.course_title,
-                  user_name: order.student_name,
-                  user_email: order.student_email,
-                  status: 'approved',
-                },
-              ]);
+              .select('id')
+              .eq('course_id', order.course_id)
+              .eq('user_email', order.student_email)
+              .order('request_date', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+            const enrollmentPayload = {
+              user_id: userId,
+              course_id: order.course_id,
+              course_title: order.course_title,
+              user_name: order.student_name,
+              user_email: order.student_email,
+              status: 'approved' as const,
+            };
+
+            const { data: enrollmentRequestRow, error: enrErr } = existingRequest
+              ? await supabase
+                  .from('enrollment_requests')
+                  .update(enrollmentPayload)
+                  .eq('id', existingRequest.id)
+                  .select('id')
+                  .single()
+              : await supabase
+                  .from('enrollment_requests')
+                  .insert([enrollmentPayload])
+                  .select('id')
+                  .single();
             if (enrErr) {
               toast({
                 title: 'Warning',
@@ -514,11 +543,56 @@ const PaymentManager: React.FC = () => {
                 variant: 'destructive',
               });
             } else {
+              const { data: existingEnrollment } = await supabase
+                .from('enrollments')
+                .select('id')
+                .eq('user_id', userId)
+                .eq('course_id', order.course_id)
+                .maybeSingle();
+
+              if (!existingEnrollment) {
+                await supabase.from('enrollments').insert({
+                  user_id: userId,
+                  course_id: order.course_id,
+                  status: 'active',
+                });
+              }
+
+              const proofPath = derivePaymentProofPath(order);
+              if (proofPath) {
+                const { error: removeError } = await supabase.storage.from('payment-proofs').remove([proofPath]);
+                if (removeError) {
+                  console.error('payment proof delete error:', removeError);
+                } else {
+                  await supabase
+                    .from('payment_orders')
+                    .update({
+                      payment_proof_url: null,
+                      payment_proof_deleted_at: new Date().toISOString(),
+                    })
+                    .eq('id', orderId);
+                }
+              }
+
+              void notifyAdminTelegram({
+                type: 'payment_order_status_changed',
+                orderId,
+              });
+              if (enrollmentRequestRow?.id) {
+                void notifyAdminTelegram({
+                  type: 'enrollment_request_status_changed',
+                  requestId: enrollmentRequestRow.id,
+                });
+              }
               toast({ title: 'Order Approved', description: 'Student enrolled automatically.' });
             }
           }
         }
       } else {
+        void notifyAdminTelegram({
+          type: 'payment_order_status_changed',
+          orderId,
+        });
         toast({ title: 'Order Updated', description: `Order has been ${action}.` });
       }
 
@@ -1148,6 +1222,11 @@ const PaymentManager: React.FC = () => {
                     </a>
                   </p>
                 </div>
+              )}
+              {!selectedOrder.payment_proof_url && selectedOrder.payment_proof_deleted_at && (
+                <p className="text-sm text-muted-foreground">
+                  Payment proof image was removed after approval on {new Date(selectedOrder.payment_proof_deleted_at).toLocaleString()}.
+                </p>
               )}
 
               {selectedOrder.status === 'pending' && (

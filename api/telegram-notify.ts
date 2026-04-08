@@ -2,16 +2,53 @@ import { createClient } from "@supabase/supabase-js";
 
 type NotificationRequest =
   | { type: "enrollment_request_created"; requestId: string }
+  | { type: "enrollment_request_status_changed"; requestId: string }
   | { type: "payment_order_created"; orderId: string }
+  | { type: "payment_order_status_changed"; orderId: string }
   | { type: "assignment_submitted"; submissionId: string }
   | { type: "quiz_submitted"; submissionId: string }
-  | { type: "quiz_attempt_request_created"; submissionId: string };
+  | { type: "quiz_attempt_request_created"; submissionId: string }
+  | { type: "submission_status_changed"; submissionId: string }
+  | { type: "quiz_attempt_request_processed"; submissionId: string }
+  | { type: "module_unlocked"; courseId: string; moduleId: string; userId: string }
+  | { type: "certificate_issued"; certificateId: string };
+
+type DeliveryChannel = "telegram_admin" | "telegram_student";
+
+type DeliveryTarget = {
+  channel: DeliveryChannel;
+  chatIds: string[];
+  label?: string;
+};
 
 type EventContext = {
   eventKey: string;
   eventType: NotificationRequest["type"];
   text: string;
   payload: Record<string, unknown>;
+  target: DeliveryTarget;
+};
+
+type SubmissionSnapshot = {
+  submission: {
+    id: string;
+    user_id: string;
+    course_id: string;
+    assignment_id: string;
+    type: string;
+    score: number | null;
+    status: string;
+    feedback: string | null;
+    submitted_at: string;
+    reviewed_at: string | null;
+    submission_data: Record<string, unknown>;
+  };
+  user: {
+    name: string | null;
+    email: string | null;
+  };
+  courseTitle: string;
+  contentTitle: string;
 };
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -30,11 +67,15 @@ function json(body: Record<string, unknown>, status = 200) {
   return Response.json(body, { status });
 }
 
-function getAdminChatIds() {
-  return (TELEGRAM_ADMIN_CHAT_IDS || "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
+function getAdminTarget(): DeliveryTarget {
+  return {
+    channel: "telegram_admin",
+    chatIds: (TELEGRAM_ADMIN_CHAT_IDS || "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+    label: "admin",
+  };
 }
 
 function formatDate(value?: string | null) {
@@ -44,13 +85,22 @@ function formatDate(value?: string | null) {
   return date.toISOString();
 }
 
-async function insertNotificationLog(eventKey: string, eventType: string, payload: Record<string, unknown>) {
+function withChannelSuffix(base: string, channel: DeliveryChannel) {
+  return `${base}:${channel === "telegram_admin" ? "admin" : "student"}`;
+}
+
+async function insertNotificationLog(
+  eventKey: string,
+  eventType: string,
+  channel: DeliveryChannel,
+  payload: Record<string, unknown>
+) {
   if (!supabase) return { shouldSend: false, reason: "missing_supabase_env" as const };
 
   const { error } = await supabase.from("telegram_notification_logs").insert({
     event_key: eventKey,
     event_type: eventType,
-    channel: "telegram_admin",
+    channel,
     delivery_status: "pending",
     payload,
   });
@@ -104,7 +154,117 @@ async function sendTelegramMessage(chatId: string, text: string) {
   return data;
 }
 
-async function buildEnrollmentRequestContext(requestId: string): Promise<EventContext | null> {
+async function resolveStudentTargetByEmail(email?: string | null, fallbackLabel?: string): Promise<DeliveryTarget> {
+  if (!supabase || !email) {
+    return { channel: "telegram_student", chatIds: [], label: fallbackLabel || email || "student" };
+  }
+
+  const { data, error } = await supabase
+    .from("telegram_verifications")
+    .select("chat_id, tg_username, verified_at, created_at")
+    .eq("email", email)
+    .eq("status", "verified")
+    .not("chat_id", "is", null)
+    .order("verified_at", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    if (error.code === "42P01") {
+      throw new Error("telegram_verifications table is missing");
+    }
+    throw new Error(error.message);
+  }
+
+  return {
+    channel: "telegram_student",
+    chatIds: data?.chat_id ? [String(data.chat_id)] : [],
+    label: data?.tg_username ? `@${data.tg_username}` : fallbackLabel || email,
+  };
+}
+
+async function resolveStudentTargetByUserId(userId: string): Promise<DeliveryTarget> {
+  if (!supabase) return { channel: "telegram_student", chatIds: [], label: userId };
+
+  const { data: user, error } = await supabase
+    .from("users")
+    .select("email, name")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+
+  return resolveStudentTargetByEmail(user?.email, user?.name || userId);
+}
+
+async function fetchCourseTitle(courseId: string) {
+  if (!supabase) return courseId;
+  const { data } = await supabase.from("courses").select("title").eq("id", courseId).maybeSingle();
+  return data?.title || courseId;
+}
+
+async function fetchContentTitle(type: string, assignmentId: string) {
+  if (!supabase) return assignmentId;
+  const table = type === "quiz" ? "quizzes" : "assignments";
+  const { data } = await supabase.from(table).select("title").eq("id", assignmentId).maybeSingle();
+  return data?.title || assignmentId;
+}
+
+async function loadSubmissionSnapshot(submissionId: string): Promise<SubmissionSnapshot | null> {
+  if (!supabase) return null;
+
+  const { data: submission, error: submissionError } = await supabase
+    .from("submissions")
+    .select("id, user_id, course_id, assignment_id, type, score, status, feedback, submitted_at, reviewed_at, submission_data")
+    .eq("id", submissionId)
+    .maybeSingle();
+
+  if (submissionError) throw new Error(submissionError.message);
+  if (!submission) return null;
+
+  const details = ((submission.submission_data as Record<string, unknown> | null) || {}) as Record<string, unknown>;
+
+  const { data: user } = await supabase
+    .from("users")
+    .select("name, email")
+    .eq("id", submission.user_id)
+    .maybeSingle();
+
+  const courseTitle =
+    typeof details.courseName === "string" && details.courseName.trim()
+      ? details.courseName
+      : await fetchCourseTitle(submission.course_id);
+
+  const contentTitle =
+    typeof details.assignmentTitle === "string" && details.assignmentTitle.trim()
+      ? details.assignmentTitle
+      : await fetchContentTitle(submission.type, submission.assignment_id);
+
+  return {
+    submission: {
+      id: submission.id,
+      user_id: submission.user_id,
+      course_id: submission.course_id,
+      assignment_id: submission.assignment_id,
+      type: submission.type,
+      score: submission.score,
+      status: submission.status,
+      feedback: submission.feedback,
+      submitted_at: submission.submitted_at,
+      reviewed_at: submission.reviewed_at,
+      submission_data: details,
+    },
+    user: {
+      name: user?.name || null,
+      email: user?.email || null,
+    },
+    courseTitle,
+    contentTitle,
+  };
+}
+
+async function buildEnrollmentRequestCreatedContext(requestId: string): Promise<EventContext | null> {
   if (!supabase) return null;
 
   const { data, error } = await supabase
@@ -116,8 +276,9 @@ async function buildEnrollmentRequestContext(requestId: string): Promise<EventCo
   if (error) throw new Error(error.message);
   if (!data) return null;
 
+  const target = getAdminTarget();
   return {
-    eventKey: `enrollment_request_created:${data.id}`,
+    eventKey: withChannelSuffix(`enrollment_request_created:${data.id}`, target.channel),
     eventType: "enrollment_request_created",
     text: [
       "New course enrollment request",
@@ -129,10 +290,42 @@ async function buildEnrollmentRequestContext(requestId: string): Promise<EventCo
       `Request ID: ${data.id}`,
     ].join("\n"),
     payload: data,
+    target,
   };
 }
 
-async function buildPaymentOrderContext(orderId: string): Promise<EventContext | null> {
+async function buildEnrollmentRequestStatusContext(requestId: string): Promise<EventContext | null> {
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from("enrollment_requests")
+    .select("id, course_id, course_title, user_name, user_email, status, request_date")
+    .eq("id", requestId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+
+  const target = await resolveStudentTargetByEmail(data.user_email, data.user_name);
+  const approved = data.status === "approved";
+
+  return {
+    eventKey: withChannelSuffix(`enrollment_request_status_changed:${data.id}`, target.channel),
+    eventType: "enrollment_request_status_changed",
+    text: [
+      approved ? "Course access approved" : "Enrollment request update",
+      approved
+        ? `Your enrollment for "${data.course_title || data.course_id}" has been approved. You can now access the course.`
+        : `Your enrollment for "${data.course_title || data.course_id}" was rejected. Please contact admin for help.`,
+      `Requested: ${formatDate(data.request_date)}`,
+      `Status: ${data.status}`,
+    ].join("\n"),
+    payload: data,
+    target,
+  };
+}
+
+async function buildPaymentOrderCreatedContext(orderId: string): Promise<EventContext | null> {
   if (!supabase) return null;
 
   const { data, error } = await supabase
@@ -146,8 +339,9 @@ async function buildPaymentOrderContext(orderId: string): Promise<EventContext |
   if (error) throw new Error(error.message);
   if (!data) return null;
 
+  const target = getAdminTarget();
   return {
-    eventKey: `payment_order_created:${data.id}`,
+    eventKey: withChannelSuffix(`payment_order_created:${data.id}`, target.channel),
     eventType: "payment_order_created",
     text: [
       "New payment submission",
@@ -161,55 +355,48 @@ async function buildPaymentOrderContext(orderId: string): Promise<EventContext |
       `Order ID: ${data.id}`,
     ].join("\n"),
     payload: data as Record<string, unknown>,
+    target,
   };
 }
 
-async function buildSubmissionContext(
+async function buildPaymentOrderStatusContext(orderId: string): Promise<EventContext | null> {
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from("payment_orders")
+    .select("id, course_id, course_title, course_price, student_name, student_email, status, submitted_at, reviewed_at")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+
+  const target = await resolveStudentTargetByEmail(data.student_email, data.student_name);
+  const approved = data.status === "approved";
+
+  return {
+    eventKey: withChannelSuffix(`payment_order_status_changed:${data.id}`, target.channel),
+    eventType: "payment_order_status_changed",
+    text: [
+      approved ? "Payment approved" : "Payment update",
+      approved
+        ? `Your payment for "${data.course_title || data.course_id}" has been approved. Course access has been granted.`
+        : `Your payment for "${data.course_title || data.course_id}" was rejected. Please contact admin.`,
+      `Amount: ${data.course_price}`,
+      `Reviewed: ${formatDate(data.reviewed_at)}`,
+      `Status: ${data.status}`,
+    ].join("\n"),
+    payload: data,
+    target,
+  };
+}
+
+async function buildSubmissionCreatedContext(
   submissionId: string,
   eventType: "assignment_submitted" | "quiz_submitted" | "quiz_attempt_request_created"
 ): Promise<EventContext | null> {
-  if (!supabase) return null;
-
-  const { data: submission, error: submissionError } = await supabase
-    .from("submissions")
-    .select("id, user_id, course_id, assignment_id, type, score, status, submitted_at, submission_data")
-    .eq("id", submissionId)
-    .maybeSingle();
-
-  if (submissionError) throw new Error(submissionError.message);
-  if (!submission) return null;
-
-  const { data: user } = await supabase
-    .from("users")
-    .select("name, email")
-    .eq("id", submission.user_id)
-    .maybeSingle();
-
-  const details = (submission.submission_data || {}) as Record<string, unknown>;
-  let courseTitle =
-    typeof details.courseName === "string" ? details.courseName : submission.course_id;
-
-  if (courseTitle === submission.course_id) {
-    const { data: course } = await supabase
-      .from("courses")
-      .select("title")
-      .eq("id", submission.course_id)
-      .maybeSingle();
-    courseTitle = course?.title || submission.course_id;
-  }
-
-  let contentTitle =
-    typeof details.assignmentTitle === "string" ? details.assignmentTitle : submission.assignment_id;
-
-  if (contentTitle === submission.assignment_id) {
-    const sourceTable = submission.type === "quiz" ? "quizzes" : "assignments";
-    const { data: content } = await supabase
-      .from(sourceTable)
-      .select("title")
-      .eq("id", submission.assignment_id)
-      .maybeSingle();
-    contentTitle = content?.title || submission.assignment_id;
-  }
+  const snapshot = await loadSubmissionSnapshot(submissionId);
+  if (!snapshot) return null;
 
   const heading =
     eventType === "assignment_submitted"
@@ -220,49 +407,207 @@ async function buildSubmissionContext(
 
   const extraLine =
     eventType === "quiz_submitted"
-      ? `Score: ${submission.score ?? "-"}`
+      ? `Score: ${snapshot.submission.score ?? "-"}`
       : eventType === "quiz_attempt_request_created"
-        ? `Attempts used: ${details.currentAttempts ?? "-"}`
+        ? `Attempts used: ${snapshot.submission.submission_data.currentAttempts ?? "-"}`
         : null;
 
+  const target = getAdminTarget();
+
   return {
-    eventKey: `${eventType}:${submission.id}`,
+    eventKey: withChannelSuffix(`${eventType}:${snapshot.submission.id}`, target.channel),
     eventType,
     text: [
       heading,
-      `Course: ${courseTitle}`,
-      `${submission.type === "quiz" ? "Quiz" : "Assignment"}: ${contentTitle}`,
-      `Student: ${user?.name || submission.user_id}`,
-      `Email: ${user?.email || "-"}`,
-      `Status: ${submission.status}`,
+      `Course: ${snapshot.courseTitle}`,
+      `${snapshot.submission.type === "quiz" ? "Quiz" : "Assignment"}: ${snapshot.contentTitle}`,
+      `Student: ${snapshot.user.name || snapshot.submission.user_id}`,
+      `Email: ${snapshot.user.email || "-"}`,
+      `Status: ${snapshot.submission.status}`,
       extraLine,
-      `Submitted: ${formatDate(submission.submitted_at)}`,
-      `Submission ID: ${submission.id}`,
+      `Submitted: ${formatDate(snapshot.submission.submitted_at)}`,
+      `Submission ID: ${snapshot.submission.id}`,
     ]
       .filter(Boolean)
       .join("\n"),
     payload: {
-      ...submission,
-      student_name: user?.name || null,
-      student_email: user?.email || null,
-      course_title: courseTitle,
-      content_title: contentTitle,
+      ...snapshot.submission,
+      student_name: snapshot.user.name,
+      student_email: snapshot.user.email,
+      course_title: snapshot.courseTitle,
+      content_title: snapshot.contentTitle,
     },
+    target,
+  };
+}
+
+async function buildSubmissionStatusContext(submissionId: string): Promise<EventContext | null> {
+  const snapshot = await loadSubmissionSnapshot(submissionId);
+  if (!snapshot) return null;
+
+  const target = await resolveStudentTargetByEmail(snapshot.user.email, snapshot.user.name || snapshot.submission.user_id);
+  const approved = snapshot.submission.status === "approved";
+  const isQuiz = snapshot.submission.type === "quiz";
+  const feedbackLine = snapshot.submission.feedback
+    ? `Feedback: ${snapshot.submission.feedback}`
+    : approved
+      ? "Feedback: None"
+      : "Feedback: Please contact admin for more details.";
+  const scoreLine = isQuiz ? `Score: ${snapshot.submission.score ?? "-"}` : null;
+
+  return {
+    eventKey: withChannelSuffix(`submission_status_changed:${snapshot.submission.id}`, target.channel),
+    eventType: "submission_status_changed",
+    text: [
+      approved ? `${isQuiz ? "Quiz" : "Assignment"} approved` : `${isQuiz ? "Quiz" : "Assignment"} rejected`,
+      approved
+        ? `Your ${isQuiz ? "quiz" : "assignment"} "${snapshot.contentTitle}" in "${snapshot.courseTitle}" has been approved.`
+        : `Your ${isQuiz ? "quiz" : "assignment"} "${snapshot.contentTitle}" in "${snapshot.courseTitle}" was rejected.`,
+      scoreLine,
+      feedbackLine,
+      `Reviewed: ${formatDate(snapshot.submission.reviewed_at)}`,
+      `Status: ${snapshot.submission.status}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    payload: {
+      ...snapshot.submission,
+      student_name: snapshot.user.name,
+      student_email: snapshot.user.email,
+      course_title: snapshot.courseTitle,
+      content_title: snapshot.contentTitle,
+    },
+    target,
+  };
+}
+
+async function buildQuizAttemptRequestProcessedContext(submissionId: string): Promise<EventContext | null> {
+  const snapshot = await loadSubmissionSnapshot(submissionId);
+  if (!snapshot) return null;
+
+  const granted = !!snapshot.submission.submission_data.grantApproved && snapshot.submission.status === "approved";
+  const target = await resolveStudentTargetByEmail(snapshot.user.email, snapshot.user.name || snapshot.submission.user_id);
+
+  return {
+    eventKey: withChannelSuffix(`quiz_attempt_request_processed:${snapshot.submission.id}`, target.channel),
+    eventType: "quiz_attempt_request_processed",
+    text: [
+      granted ? "Additional quiz attempt granted" : "Quiz attempt request update",
+      granted
+        ? `Your request for another attempt on "${snapshot.contentTitle}" in "${snapshot.courseTitle}" was approved. You can try again now.`
+        : `Your request for another attempt on "${snapshot.contentTitle}" in "${snapshot.courseTitle}" was rejected.`,
+      snapshot.submission.feedback
+        ? `Feedback: ${snapshot.submission.feedback}`
+        : granted
+          ? "Feedback: None"
+          : "Feedback: Please contact admin for more details.",
+      `Reviewed: ${formatDate(snapshot.submission.reviewed_at)}`,
+      `Status: ${snapshot.submission.status}`,
+    ].join("\n"),
+    payload: {
+      ...snapshot.submission,
+      student_name: snapshot.user.name,
+      student_email: snapshot.user.email,
+      course_title: snapshot.courseTitle,
+      content_title: snapshot.contentTitle,
+    },
+    target,
+  };
+}
+
+async function buildModuleUnlockedContext(courseId: string, moduleId: string, userId: string): Promise<EventContext | null> {
+  if (!supabase) return null;
+
+  const [courseTitle, target] = await Promise.all([
+    fetchCourseTitle(courseId),
+    resolveStudentTargetByUserId(userId),
+  ]);
+
+  const { data: module } = await supabase
+    .from("modules")
+    .select("id, name, module_order")
+    .eq("id", moduleId)
+    .maybeSingle();
+
+  return {
+    eventKey: withChannelSuffix(`module_unlocked:${userId}:${moduleId}`, target.channel),
+    eventType: "module_unlocked",
+    text: [
+      "New module unlocked",
+      `Course: ${courseTitle}`,
+      `Module: ${module?.name || moduleId}`,
+      module?.module_order ? `Module order: ${module.module_order}` : null,
+      "Your next module is now available.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    payload: {
+      course_id: courseId,
+      module_id: moduleId,
+      user_id: userId,
+      course_title: courseTitle,
+      module_name: module?.name || null,
+    },
+    target,
+  };
+}
+
+async function buildCertificateIssuedContext(certificateId: string): Promise<EventContext | null> {
+  if (!supabase) return null;
+
+  const { data: certificate, error } = await supabase
+    .from("certificates")
+    .select("id, user_id, course_id, course_name, user_name, image_url, issue_date")
+    .eq("id", certificateId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!certificate) return null;
+
+  const target = await resolveStudentTargetByUserId(certificate.user_id);
+  const courseTitle = certificate.course_name || (await fetchCourseTitle(certificate.course_id));
+
+  return {
+    eventKey: withChannelSuffix(`certificate_issued:${certificate.id}`, target.channel),
+    eventType: "certificate_issued",
+    text: [
+      "Your certificate is ready",
+      `Course: ${courseTitle}`,
+      `Student: ${certificate.user_name || target.label || "-"}`,
+      certificate.image_url ? `Certificate: ${certificate.image_url}` : null,
+      `Issued: ${formatDate(certificate.issue_date || null)}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    payload: certificate as Record<string, unknown>,
+    target,
   };
 }
 
 async function buildEventContext(body: NotificationRequest) {
   switch (body.type) {
     case "enrollment_request_created":
-      return buildEnrollmentRequestContext(body.requestId);
+      return buildEnrollmentRequestCreatedContext(body.requestId);
+    case "enrollment_request_status_changed":
+      return buildEnrollmentRequestStatusContext(body.requestId);
     case "payment_order_created":
-      return buildPaymentOrderContext(body.orderId);
+      return buildPaymentOrderCreatedContext(body.orderId);
+    case "payment_order_status_changed":
+      return buildPaymentOrderStatusContext(body.orderId);
     case "assignment_submitted":
-      return buildSubmissionContext(body.submissionId, body.type);
+      return buildSubmissionCreatedContext(body.submissionId, body.type);
     case "quiz_submitted":
-      return buildSubmissionContext(body.submissionId, body.type);
+      return buildSubmissionCreatedContext(body.submissionId, body.type);
     case "quiz_attempt_request_created":
-      return buildSubmissionContext(body.submissionId, body.type);
+      return buildSubmissionCreatedContext(body.submissionId, body.type);
+    case "submission_status_changed":
+      return buildSubmissionStatusContext(body.submissionId);
+    case "quiz_attempt_request_processed":
+      return buildQuizAttemptRequestProcessedContext(body.submissionId);
+    case "module_unlocked":
+      return buildModuleUnlockedContext(body.courseId, body.moduleId, body.userId);
+    case "certificate_issued":
+      return buildCertificateIssuedContext(body.certificateId);
     default:
       return null;
   }
@@ -273,9 +618,8 @@ export async function POST(request: Request) {
     return json({ ok: false, error: "missing_supabase_env" }, 500);
   }
 
-  const adminChatIds = getAdminChatIds();
-  if (!TELEGRAM_BOT_TOKEN || adminChatIds.length === 0) {
-    return json({ ok: false, error: "missing_telegram_env" }, 500);
+  if (!TELEGRAM_BOT_TOKEN) {
+    return json({ ok: false, error: "missing_telegram_bot_token" }, 500);
   }
 
   let body: NotificationRequest;
@@ -290,15 +634,29 @@ export async function POST(request: Request) {
     return json({ ok: false, error: "event_source_not_found" }, 404);
   }
 
-  const logState = await insertNotificationLog(context.eventKey, context.eventType, context.payload);
+  const logState = await insertNotificationLog(
+    context.eventKey,
+    context.eventType,
+    context.target.channel,
+    context.payload
+  );
+
   if (!logState.shouldSend) {
     return json({ ok: true, deduped: true, reason: logState.reason || "skipped" });
+  }
+
+  if (context.target.chatIds.length === 0) {
+    await updateNotificationLog(context.eventKey, "failed", {
+      error: "telegram_chat_not_linked",
+      target: context.target.label || null,
+    });
+    return json({ ok: false, error: "telegram_chat_not_linked" }, 409);
   }
 
   try {
     const providerResponses = [];
 
-    for (const chatId of adminChatIds) {
+    for (const chatId of context.target.chatIds) {
       const response = await sendTelegramMessage(chatId, context.text);
       providerResponses.push({
         chatId,

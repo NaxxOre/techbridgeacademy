@@ -263,6 +263,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const updateEnrollmentRequest = async (requestId: string, status: 'approved' | 'rejected') => {
     try {
+      const request = enrollmentRequests.find(req => req.id === requestId);
       const { error } = await supabase
         .from('enrollment_requests')
         .update({ status })
@@ -275,7 +276,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       // If approved, create enrollment record
       if (status === 'approved') {
-        const request = enrollmentRequests.find(req => req.id === requestId);
         if (request) {
           // Check if enrollment already exists to avoid duplicates
           const { data: existingEnrollment } = await supabase
@@ -301,6 +301,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             }
           }
         }
+      }
+
+      if (request) {
+        void notifyAdminTelegram({
+          type: 'enrollment_request_status_changed',
+          requestId: request.id,
+        });
       }
       
       setEnrollmentRequests(prev =>

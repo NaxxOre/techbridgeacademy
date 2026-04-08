@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
 /* =========================
    Types
@@ -582,6 +583,13 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
       if ((nextMod.quizzes?.length ?? 0) > 0) {
         await supabase.from('quizzes').update({ is_locked: false }).eq('module_id', nextMod.id);
       }
+
+      void notifyAdminTelegram({
+        type: 'module_unlocked',
+        courseId,
+        moduleId: nextMod.id,
+        userId,
+      });
 
       // Local unlock
       setCourses((prev) =>

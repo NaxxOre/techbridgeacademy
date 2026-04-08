@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import CertificateUploadDialog from './CertificateUploadDialog';
 import { supabase } from '@/integrations/supabase/client';
+import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
 interface UserProgress {
   userId: string;
@@ -155,16 +156,27 @@ const CompletionTracker = () => {
       const imageUrl = pub.publicUrl;
 
       // 3) Insert certificate row (unique per user+course)
-      const { error: insertErr } = await supabase.from('certificates').insert({
-        user_id: selectedUserProgress.userId,
-        course_id: selectedUserProgress.courseId,
-        course_name: selectedUserProgress.courseName,
-        user_name: selectedUserProgress.userName,
-        image_path: path,
-        image_url: imageUrl,
-        issued_by: user.id,
-      });
+      const { data: certRow, error: insertErr } = await supabase
+        .from('certificates')
+        .insert({
+          user_id: selectedUserProgress.userId,
+          course_id: selectedUserProgress.courseId,
+          course_name: selectedUserProgress.courseName,
+          user_name: selectedUserProgress.userName,
+          image_path: path,
+          image_url: imageUrl,
+          issued_by: user.id,
+        })
+        .select('id')
+        .single();
       if (insertErr) throw insertErr;
+
+      if (certRow?.id) {
+        void notifyAdminTelegram({
+          type: 'certificate_issued',
+          certificateId: certRow.id,
+        });
+      }
 
       toast({
         title: 'Certificate Issued!',

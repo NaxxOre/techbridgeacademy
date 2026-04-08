@@ -15,6 +15,7 @@ import {
 import { useCourseContext } from "@/contexts/CourseContext";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { notifyAdminTelegram } from "@/lib/telegramNotifications";
 
 type DbStatus = "pending" | "approved" | "rejected" | string;
 
@@ -184,8 +185,20 @@ const SubmissionManager: React.FC = () => {
         return;
       }
 
+      if (target.requestType === "additional_attempt") {
+        void notifyAdminTelegram({
+          type: "quiz_attempt_request_processed",
+          submissionId,
+        });
+      } else {
+        void notifyAdminTelegram({
+          type: "submission_status_changed",
+          submissionId,
+        });
+      }
+
       // Unlock next module only for real approvals (not for attempt requests)
-      if (status === "approved") {
+      if (status === "approved" && target.requestType !== "additional_attempt") {
         const submission = submissions.find((s) => s.id === submissionId);
         const course = courses.find((c) => c.id === submission?.courseId);
         const currentModule = course?.modules?.find(
@@ -271,6 +284,11 @@ const SubmissionManager: React.FC = () => {
           .eq("id", latestReal.id);
         if (bumpErr) throw bumpErr;
       }
+
+      void notifyAdminTelegram({
+        type: "quiz_attempt_request_processed",
+        submissionId,
+      });
 
       toast({ title: "Additional attempt granted" });
       setSelectedSubmission(null);
@@ -499,6 +517,15 @@ const SubmissionManager: React.FC = () => {
                       disabled={busy}
                     >
                       Cancel
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      onClick={() => updateSubmissionStatus(selectedSubmission.id, "rejected", feedback)}
+                      className="rounded-xl"
+                      disabled={busy}
+                    >
+                      <XCircle className="w-4 h-4 mr-1" />
+                      Reject Request
                     </Button>
                     <Button
                       onClick={() => grantAttemptForRequest(selectedSubmission.id, feedback)}

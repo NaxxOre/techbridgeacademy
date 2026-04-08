@@ -19,7 +19,7 @@ import AdminPanel from "./pages/AdminPanel";
 import AssignmentPage from "./pages/AssignmentPage";
 import QuizResults from "./pages/QuizResults";
 import NotFound from "./pages/NotFound";
-
+import VerifyInstructions from "@/pages/VerifyInstructions";
 const queryClient = new QueryClient();
 
 const App = () => (
@@ -43,6 +43,7 @@ const App = () => (
                 <Route path="/contact" element={<Contact />} />
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/admin" element={<AdminPanel />} />
+                <Route path="/verify-instructions" element={<VerifyInstructions />} />
                 <Route path="/assignment/:courseId/:moduleId/:assignmentId" element={<AssignmentPage />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>

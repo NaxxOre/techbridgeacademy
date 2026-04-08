@@ -49,6 +49,8 @@ interface PaymentField {
   field_order: number;
 }
 
+const MAX_PAYMENT_PROOF_BYTES = 5 * 1024 * 1024;
+
 const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, courseTitle, coursePrice }) => {
   const [studentName, setStudentName] = useState('');
   const [studentEmail, setStudentEmail] = useState('');
@@ -144,6 +146,17 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
   const handlePaymentProofChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
+      if (file.size > MAX_PAYMENT_PROOF_BYTES) {
+        setPaymentProof(null);
+        setPaymentProofPreview('');
+        event.target.value = '';
+        toast({
+          title: 'Image too large',
+          description: 'Payment proof must be 5 MB or smaller.',
+          variant: 'destructive',
+        });
+        return;
+      }
       setPaymentProof(file);
       const reader = new FileReader();
       reader.onload = (e) => setPaymentProofPreview(e.target?.result as string);
@@ -279,6 +292,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
           student_email: studentEmail,
           student_phone: studentPhone,
           payment_proof_url: urlData.publicUrl,
+          payment_proof_path: fileName,
           additional_data: {
             ...processed,
             coupon_code: couponInfo?.code || null,
@@ -518,6 +532,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
             <div>
               <Label htmlFor="payment-proof">Payment Proof *</Label>
               <Input id="payment-proof" type="file" accept="image/*" onChange={handlePaymentProofChange} required />
+              <p className="text-xs text-muted-foreground mt-1">Max image size: 5 MB.</p>
               {paymentProofPreview && (
                 <div className="mt-2">
                   <img src={paymentProofPreview} alt="Payment Proof Preview" className="max-w-xs border rounded-lg" />

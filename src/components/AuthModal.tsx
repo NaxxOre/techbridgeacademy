@@ -9,7 +9,7 @@ import { useToast } from "@/components/ui/use-toast";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 
-const BOT_USERNAME = "techbridgeacademyBot";
+const BOT_USERNAME = import.meta.env.VITE_TELEGRAM_BOT_USERNAME || "techbridgeacademyBot";
 const VERIFY_WINDOW_MS = 15 * 60 * 1000;
 const POLL_MS = 4000;
 

@@ -1,4 +1,7 @@
 {
+  "crons": [
+    { "path": "/api/telegram-notify-cleanup", "schedule": "0 3 * * *" }
+  ],
   "rewrites": [
     { "source": "/:path((?!api/).*)", "destination": "/" }
   ]

@@ -372,6 +372,8 @@ export type Database = {
           course_title: string
           created_at: string
           id: string
+          payment_proof_deleted_at: string | null
+          payment_proof_path: string | null
           payment_proof_url: string | null
           reviewed_at: string | null
           status: string
@@ -387,6 +389,8 @@ export type Database = {
           course_title: string
           created_at?: string
           id?: string
+          payment_proof_deleted_at?: string | null
+          payment_proof_path?: string | null
           payment_proof_url?: string | null
           reviewed_at?: string | null
           status?: string
@@ -402,6 +406,8 @@ export type Database = {
           course_title?: string
           created_at?: string
           id?: string
+          payment_proof_deleted_at?: string | null
+          payment_proof_path?: string | null
           payment_proof_url?: string | null
           reviewed_at?: string | null
           status?: string
