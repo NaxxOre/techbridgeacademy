@@ -9,6 +9,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { CheckCircle, Link as LinkIcon } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
+import { notifyAdminTelegram } from "@/lib/telegramNotifications";
 
 interface Assignment {
   id: string;
@@ -127,24 +128,28 @@ const AssignmentView: React.FC<AssignmentViewProps> = ({
 
     setSubmitting(true);
     try {
-      const { error: dbErr } = await supabase.from("submissions").insert({
-        user_id: user.id,
-        course_id: courseId,
-        assignment_id: assignment.id,
-        type: "assignment",
-        status: "pending",
-        submitted_at: new Date().toISOString(),
-        submission_data: {
-          assignmentTitle: assignment.title,
-          courseName,
-          moduleId,
-          text: textSubmission,
-          // keep file fields in payload as null so admin UI remains compatible
-          file_url: null,
-          file_name: null,
-          link_url: hasValidLink ? normalizedLink : null,
-        },
-      });
+      const { data: submission, error: dbErr } = await supabase
+        .from("submissions")
+        .insert({
+          user_id: user.id,
+          course_id: courseId,
+          assignment_id: assignment.id,
+          type: "assignment",
+          status: "pending",
+          submitted_at: new Date().toISOString(),
+          submission_data: {
+            assignmentTitle: assignment.title,
+            courseName,
+            moduleId,
+            text: textSubmission,
+            // keep file fields in payload as null so admin UI remains compatible
+            file_url: null,
+            file_name: null,
+            link_url: hasValidLink ? normalizedLink : null,
+          },
+        })
+        .select("id")
+        .single();
 
       if (dbErr) {
         console.error("insert error:", dbErr);
@@ -158,6 +163,12 @@ const AssignmentView: React.FC<AssignmentViewProps> = ({
 
       setAlreadySubmitted(true);
       setShowSuccess(true);
+      if (submission?.id) {
+        void notifyAdminTelegram({
+          type: "assignment_submitted",
+          submissionId: submission.id,
+        });
+      }
 
       toast({
         title: "Assignment submitted!",

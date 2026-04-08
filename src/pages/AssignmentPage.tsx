@@ -21,6 +21,7 @@ import {
 import { useCourseContext } from "@/contexts/CourseContext";
 import { useAuth } from "@/contexts/AuthContext";
 import Navbar from "@/components/Navbar";
+import { notifyAdminTelegram } from "@/lib/telegramNotifications";
 
 // ---------- Link helpers ----------
 const normalizeUrl = (u?: string | null) => {
@@ -65,6 +66,7 @@ const AssignmentPage = () => {
   const course = getCourse(courseId || "");
   let assignment: any = null;
   let quiz: any = null;
+  let currentModule: any = null;
   let isQuiz = false;
 
   if (course) {
@@ -72,12 +74,14 @@ const AssignmentPage = () => {
       const foundAssignment = module.assignments.find((a: any) => a.id === assignmentId);
       if (foundAssignment) {
         assignment = foundAssignment;
+        currentModule = module;
         break;
       }
       const foundQuiz = module.quizzes?.find((q: any) => q.id === assignmentId);
       if (foundQuiz) {
         quiz = foundQuiz;
         isQuiz = true;
+        currentModule = module;
         break;
       }
     }
@@ -205,18 +209,25 @@ const AssignmentPage = () => {
     if (!user || !quiz) return;
     try {
       const { supabase } = await import("@/integrations/supabase/client");
-      const { error } = await supabase.from("submissions").insert({
-        user_id: user.id,
-        course_id: courseId,
-        assignment_id: assignmentId,
-        type: "quiz",
-        submission_data: {
-          request_type: "additional_attempt",
-          currentAttempts: attemptCount,
-          requestDate: new Date().toISOString(),
-        },
-        status: "pending",
-      });
+      const { data: submission, error } = await supabase
+        .from("submissions")
+        .insert({
+          user_id: user.id,
+          course_id: courseId,
+          assignment_id: assignmentId,
+          type: "quiz",
+          submission_data: {
+            request_type: "additional_attempt",
+            currentAttempts: attemptCount,
+            requestDate: new Date().toISOString(),
+            assignmentTitle: quiz.title,
+            courseName: course?.title || null,
+            moduleId: currentModule?.id || null,
+          },
+          status: "pending",
+        })
+        .select("id")
+        .single();
 
       if (error) {
         console.error("Error submitting attempt request:", error);
@@ -224,6 +235,12 @@ const AssignmentPage = () => {
         return;
       }
       setRequestStatus("pending");
+      if (submission?.id) {
+        void notifyAdminTelegram({
+          type: "quiz_attempt_request_created",
+          submissionId: submission.id,
+        });
+      }
       toast({
         title: "Request Submitted",
         description: "Your request for another attempt was sent.",
@@ -259,20 +276,27 @@ const AssignmentPage = () => {
 
       try {
         const { supabase } = await import("@/integrations/supabase/client");
-        const { error } = await supabase.from("submissions").insert({
-          user_id: user.id,
-          course_id: courseId,
-          assignment_id: assignmentId,
-          type: "quiz",
-          submission_data: {
-            answers: quizAnswers,
-            attemptCount: newAttemptCount,
-            maxAttempts,
-            passed: didPass,
-          },
-          score,
-          status: "pending",
-        });
+        const { data: submission, error } = await supabase
+          .from("submissions")
+          .insert({
+            user_id: user.id,
+            course_id: courseId,
+            assignment_id: assignmentId,
+            type: "quiz",
+            submission_data: {
+              answers: quizAnswers,
+              attemptCount: newAttemptCount,
+              maxAttempts,
+              passed: didPass,
+              assignmentTitle: quiz.title,
+              courseName: course?.title || null,
+              moduleId: currentModule?.id || null,
+            },
+            score,
+            status: "pending",
+          })
+          .select("id")
+          .single();
 
         if (error) {
           console.error("Error saving quiz submission:", error);
@@ -288,6 +312,12 @@ const AssignmentPage = () => {
         setSubmissionStatus("pending");
         setAttemptCount(newAttemptCount);
         setPassed(didPass);
+        if (submission?.id) {
+          void notifyAdminTelegram({
+            type: "quiz_submitted",
+            submissionId: submission.id,
+          });
+        }
 
         navigate(`/course/${courseId}/quiz/${assignmentId}/results`);
       } catch (err) {
@@ -313,19 +343,26 @@ const AssignmentPage = () => {
 
     try {
       const { supabase } = await import("@/integrations/supabase/client");
-      const { error } = await supabase.from("submissions").insert({
-        user_id: user.id,
-        course_id: courseId,
-        assignment_id: assignmentId,
-        type: "assignment",
-        submission_data: {
-          text: submissionText,
-          link_url: hasLink ? normalizedLink : null,
-          file_url: null,
-          file_name: null,
-        },
-        status: "pending",
-      });
+      const { data: submission, error } = await supabase
+        .from("submissions")
+        .insert({
+          user_id: user.id,
+          course_id: courseId,
+          assignment_id: assignmentId,
+          type: "assignment",
+          submission_data: {
+            assignmentTitle: assignment.title,
+            courseName: course?.title || null,
+            moduleId: currentModule?.id || null,
+            text: submissionText,
+            link_url: hasLink ? normalizedLink : null,
+            file_url: null,
+            file_name: null,
+          },
+          status: "pending",
+        })
+        .select("id")
+        .single();
 
       if (error) {
         console.error("Error saving assignment submission:", error);
@@ -338,6 +375,12 @@ const AssignmentPage = () => {
       }
 
       setSubmissionStatus("pending");
+      if (submission?.id) {
+        void notifyAdminTelegram({
+          type: "assignment_submitted",
+          submissionId: submission.id,
+        });
+      }
       toast({
         title: "Assignment submitted!",
         description: hasLink

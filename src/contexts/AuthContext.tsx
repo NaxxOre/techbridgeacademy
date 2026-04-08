@@ -1,6 +1,7 @@
 
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
 interface User {
   id: string;
@@ -247,6 +248,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       setEnrollmentRequests(prev => [...prev, newRequest]);
       console.log('Enrollment request created:', newRequest);
+      void notifyAdminTelegram({
+        type: 'enrollment_request_created',
+        requestId: newRequestData.id,
+      });
       return { success: true };
     } catch (error) {
       console.error('Error creating enrollment request:', error);

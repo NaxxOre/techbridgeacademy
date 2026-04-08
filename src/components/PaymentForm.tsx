@@ -9,6 +9,7 @@ import { Copy } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
 interface PaymentFormProps {
   isOpen: boolean;
@@ -268,24 +269,28 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
       }
 
       // Insert order (save coupon + final)
-      const { error: orderErr } = await supabase.from('payment_orders').insert([{
-        course_id: courseId,
-        course_title: courseTitle,
-        course_price: coursePrice,
-        student_name: studentName,
-        student_email: studentEmail,
-        student_phone: studentPhone,
-        payment_proof_url: urlData.publicUrl,
-        additional_data: {
-          ...processed,
+      const { data: orderData, error: orderErr } = await supabase
+        .from('payment_orders')
+        .insert([{
+          course_id: courseId,
+          course_title: courseTitle,
+          course_price: coursePrice,
+          student_name: studentName,
+          student_email: studentEmail,
+          student_phone: studentPhone,
+          payment_proof_url: urlData.publicUrl,
+          additional_data: {
+            ...processed,
+            coupon_code: couponInfo?.code || null,
+            final_price: finalPrice,
+          },
+          // If you added physical columns in payment_orders, these will fill them too.
           coupon_code: couponInfo?.code || null,
           final_price: finalPrice,
-        },
-        // If you added physical columns in payment_orders, these will fill them too.
-        coupon_code: couponInfo?.code || null,
-        final_price: finalPrice,
-        status: 'pending',
-      }]);
+          status: 'pending',
+        }])
+        .select('id')
+        .single();
 
       if (orderErr) {
         console.error('orderErr:', orderErr);
@@ -302,6 +307,13 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
         user_email: studentEmail,
         status: 'pending',
       }]);
+
+      if (orderData?.id) {
+        void notifyAdminTelegram({
+          type: 'payment_order_created',
+          orderId: orderData.id,
+        });
+      }
 
       toast({ title: 'Payment Submitted', description: 'Your payment has been submitted for review.' });
       setTimeout(() => onClose(), 1200);

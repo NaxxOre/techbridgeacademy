@@ -15,6 +15,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { supabase } from '@/integrations/supabase/client';
+import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
 interface QuizQuestion {
   id: string;
@@ -141,22 +142,26 @@ const QuizButton: React.FC<QuizButtonProps> = ({ quiz, courseId, courseName, mod
     setBusy(true);
     try {
       const score = calculateScore();
-      const { error } = await supabase.from('submissions').insert({
-        user_id: user.id,
-        course_id: courseId,
-        assignment_id: quiz.id,
-        type: 'quiz',
-        score,
-        status: 'pending', // admin will approve/reject
-        submission_data: {
-          answers,
-          assignmentTitle: quiz.title,
-          courseName,
-          moduleId,
-          passed: score >= quiz.passingScore,
-        },
-        submitted_at: new Date().toISOString(),
-      });
+      const { data: submission, error } = await supabase
+        .from('submissions')
+        .insert({
+          user_id: user.id,
+          course_id: courseId,
+          assignment_id: quiz.id,
+          type: 'quiz',
+          score,
+          status: 'pending', // admin will approve/reject
+          submission_data: {
+            answers,
+            assignmentTitle: quiz.title,
+            courseName,
+            moduleId,
+            passed: score >= quiz.passingScore,
+          },
+          submitted_at: new Date().toISOString(),
+        })
+        .select('id')
+        .single();
 
       if (error) {
         console.error('insert error:', error);
@@ -169,6 +174,12 @@ const QuizButton: React.FC<QuizButtonProps> = ({ quiz, courseId, courseName, mod
       setAttemptUsed(latest.used);
       setAttemptGranted(latest.granted);
       await loadCompletion();
+      if (submission?.id) {
+        void notifyAdminTelegram({
+          type: 'quiz_submitted',
+          submissionId: submission.id,
+        });
+      }
 
       setShowResults(true);
       toast({
