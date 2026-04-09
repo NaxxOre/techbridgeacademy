@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -50,6 +50,8 @@ interface PaymentField {
 }
 
 const MAX_PAYMENT_PROOF_BYTES = 5 * 1024 * 1024;
+const PAYMENT_PROOF_OPTIMIZE_THRESHOLD_BYTES = 2 * 1024 * 1024;
+const PAYMENT_PROOF_MAX_DIMENSION = 1800;
 
 const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, courseTitle, coursePrice }) => {
   const [studentName, setStudentName] = useState('');
@@ -68,9 +70,33 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
   const [couponInfo, setCouponInfo] = useState<null | { code: string; type: 'percent' | 'amount'; value: number }>(null);
   const [priceNumber, setPriceNumber] = useState<number>(0);
   const [finalPrice, setFinalPrice] = useState<number>(0);
+  const paymentProofPreviewUrlRef = useRef<string | null>(null);
 
   const { user } = useAuth();
   const { toast } = useToast();
+
+  const revokePaymentProofPreview = useCallback(() => {
+    if (paymentProofPreviewUrlRef.current) {
+      URL.revokeObjectURL(paymentProofPreviewUrlRef.current);
+      paymentProofPreviewUrlRef.current = null;
+    }
+  }, []);
+
+  const resetProofFields = useCallback(() => {
+    revokePaymentProofPreview();
+    setPaymentProof(null);
+    setPaymentProofPreview('');
+  }, [revokePaymentProofPreview]);
+
+  const handleDialogClose = useCallback(() => {
+    resetProofFields();
+    setAdditionalData({});
+    setCouponCode('');
+    setCouponInfo(null);
+    setStudentPhone('');
+    setFinalPrice(priceNumber);
+    onClose();
+  }, [onClose, priceNumber, resetProofFields]);
 
   // Helper: legacy-style row
   const Row = ({
@@ -99,6 +125,18 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     setPriceNumber(n);
     setFinalPrice(n);
   }, [isOpen, coursePrice]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      resetProofFields();
+    }
+  }, [isOpen, resetProofFields]);
+
+  useEffect(() => {
+    return () => {
+      revokePaymentProofPreview();
+    };
+  }, [revokePaymentProofPreview]);
 
   // Load settings/fields & prefill user
   useEffect(() => {
@@ -143,12 +181,73 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     setPaymentFields((data as PaymentField[]) || []);
   };
 
-  const handlePaymentProofChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const optimizePaymentProof = useCallback(async (file: File) => {
+    if (!file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml') {
+      return file;
+    }
+
+    if (file.size <= PAYMENT_PROOF_OPTIMIZE_THRESHOLD_BYTES) {
+      return file;
+    }
+
+    const sourceUrl = URL.createObjectURL(file);
+
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Failed to load payment proof image.'));
+        img.src = sourceUrl;
+      });
+
+      const width = image.naturalWidth || image.width;
+      const height = image.naturalHeight || image.height;
+      const largestSide = Math.max(width, height);
+      const scale = largestSide > PAYMENT_PROOF_MAX_DIMENSION ? PAYMENT_PROOF_MAX_DIMENSION / largestSide : 1;
+
+      if (scale === 1 && file.size <= MAX_PAYMENT_PROOF_BYTES) {
+        return file;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+
+      const context = canvas.getContext('2d');
+      if (!context) {
+        return file;
+      }
+
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob(resolve, 'image/jpeg', 0.82);
+      });
+
+      if (!blob || blob.size >= file.size) {
+        return file;
+      }
+
+      const optimizedName = `${file.name.replace(/\.[^.]+$/, '') || 'payment-proof'}.jpg`;
+      return new File([blob], optimizedName, {
+        type: 'image/jpeg',
+        lastModified: Date.now(),
+      });
+    } catch (error) {
+      console.warn('Failed to optimize payment proof image:', error);
+      return file;
+    } finally {
+      URL.revokeObjectURL(sourceUrl);
+    }
+  }, []);
+
+  const handlePaymentProofChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (file.size > MAX_PAYMENT_PROOF_BYTES) {
-        setPaymentProof(null);
-        setPaymentProofPreview('');
+      const optimizedFile = await optimizePaymentProof(file);
+
+      if (optimizedFile.size > MAX_PAYMENT_PROOF_BYTES) {
+        resetProofFields();
         event.target.value = '';
         toast({
           title: 'Image too large',
@@ -157,10 +256,20 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
         });
         return;
       }
-      setPaymentProof(file);
-      const reader = new FileReader();
-      reader.onload = (e) => setPaymentProofPreview(e.target?.result as string);
-      reader.readAsDataURL(file);
+
+      revokePaymentProofPreview();
+
+      const previewUrl = URL.createObjectURL(optimizedFile);
+      paymentProofPreviewUrlRef.current = previewUrl;
+      setPaymentProof(optimizedFile);
+      setPaymentProofPreview(previewUrl);
+
+      if (optimizedFile !== file) {
+        toast({
+          title: 'Image optimized',
+          description: 'Your payment proof was resized for faster upload.',
+        });
+      }
     }
   };
 
@@ -267,19 +376,20 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
       }
       const { data: urlData } = supabase.storage.from('payment-proofs').getPublicUrl(fileName);
 
-      // Upload additional files
-      const processed: Record<string, any> = {};
-      for (const [key, value] of Object.entries(additionalData)) {
-        if (value instanceof File) {
-          const ext2 = value.name.split('.').pop();
-          const fn = `additional-${key}-${Date.now()}.${ext2}`;
-          const { error: up2 } = await supabase.storage.from('payment-proofs').upload(fn, value);
-          if (up2) processed[key] = 'Upload failed';
-          else processed[key] = supabase.storage.from('payment-proofs').getPublicUrl(fn).data.publicUrl;
-        } else {
-          processed[key] = value;
-        }
-      }
+      const processedEntries = await Promise.all(
+        Object.entries(additionalData).map(async ([key, value]) => {
+          if (value instanceof File) {
+            const ext2 = value.name.split('.').pop();
+            const fn = `additional-${key}-${Date.now()}.${ext2}`;
+            const { error: up2 } = await supabase.storage.from('payment-proofs').upload(fn, value);
+            if (up2) return [key, 'Upload failed'] as const;
+            return [key, supabase.storage.from('payment-proofs').getPublicUrl(fn).data.publicUrl] as const;
+          }
+
+          return [key, value] as const;
+        })
+      );
+      const processed: Record<string, any> = Object.fromEntries(processedEntries);
 
       // Insert order (save coupon + final)
       const { data: orderData, error: orderErr } = await supabase
@@ -312,15 +422,20 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
         return;
       }
 
-      // Best-effort enrollment request
-      await supabase.from('enrollment_requests').insert([{
-        user_id: user?.id || crypto.randomUUID(),
-        course_id: courseId,
-        course_title: courseTitle,
-        user_name: studentName,
-        user_email: studentEmail,
-        status: 'pending',
-      }]);
+      void (async () => {
+        const { error: enrollmentError } = await supabase.from('enrollment_requests').insert([{
+          user_id: user?.id || crypto.randomUUID(),
+          course_id: courseId,
+          course_title: courseTitle,
+          user_name: studentName,
+          user_email: studentEmail,
+          status: 'pending',
+        }]);
+
+        if (enrollmentError) {
+          console.error('enrollmentRequestError:', enrollmentError);
+        }
+      })();
 
       if (orderData?.id) {
         void notifyAdminTelegram({
@@ -330,7 +445,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
       }
 
       toast({ title: 'Payment Submitted', description: 'Your payment has been submitted for review.' });
-      setTimeout(() => onClose(), 1200);
+      handleDialogClose();
     } catch (error) {
       console.error(error);
       toast({ title: 'Submission Error', description: 'Failed to submit payment. Please try again.', variant: 'destructive' });
@@ -340,7 +455,14 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          handleDialogClose();
+        }
+      }}
+    >
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Payment for {courseTitle}</DialogTitle></DialogHeader>
 
@@ -541,7 +663,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
             </div>
 
             <div className="flex gap-2 pt-4">
-              <Button type="button" variant="outline" className="flex-1" onClick={onClose} disabled={isSubmitting}>
+              <Button type="button" variant="outline" className="flex-1" onClick={handleDialogClose} disabled={isSubmitting}>
                 Cancel
               </Button>
               <Button type="submit" className="flex-1" disabled={isSubmitting}>
