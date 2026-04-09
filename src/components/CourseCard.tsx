@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import PaymentForm from './PaymentForm';
 import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { fetchStudentCourseStatus } from '@/lib/portalApi';
 
 interface CourseCardProps {
   course: {
@@ -56,34 +56,20 @@ const CourseCard = ({ course }: CourseCardProps) => {
       if (!user) { setPaymentStatus(null); setEnrollmentStatus(null); return; }
       try {
         await refreshEnrollmentRequests();
-        const { data: latestReq } = await supabase
-          .from('enrollment_requests')
-          .select('status, request_date')
-          .eq('user_id', user.id)
-          .eq('course_id', courseId)
-          .order('request_date', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        setEnrollmentStatus(latestReq?.status ?? null);
+        const status = await fetchStudentCourseStatus({
+          courseId,
+          userId: user.id,
+          userEmail: user.email,
+        });
+        setEnrollmentStatus(status.enrollmentStatus);
+        setPaymentStatus(status.paymentStatus);
+        setIsEnrolled(status.isEnrolled);
       } catch (e) {
-        console.error('Failed to load enrollment status', e);
-      }
-      try {
-        const { data: latestOrder } = await supabase
-          .from('payment_orders')
-          .select('status, submitted_at')
-          .eq('student_email', user.email)
-          .eq('course_id', courseId)
-          .order('submitted_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        setPaymentStatus(latestOrder?.status ?? null);
-      } catch (e) {
-        console.error('Failed to load payment status', e);
+        console.error('Failed to load course status', e);
       }
     };
     fetchStatuses();
-  }, [user?.id, user?.email, courseId]);
+  }, [user?.id, user?.email, courseId, refreshEnrollmentRequests]);
 
   const hasApproved = (enrollmentStatus === 'approved') || isEnrolled;
   const hasRejected = (paymentStatus === 'rejected') || (enrollmentStatus === 'rejected');

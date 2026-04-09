@@ -435,15 +435,6 @@ const Index = () => {
           </Button>
         </div>
       </section>
-
-      {/* Footer */}
-      <footer className="bg-background border-t border-border py-8 sm:py-12">
-        <div className="container mx-auto px-4">
-          <div className="border-t border-border mt-6 sm:mt-8 pt-6 sm:pt-8 text-center text-muted-foreground text-sm">
-            <p>&copy; 2024 Tech Bridge Academy. All rights reserved.</p>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 };

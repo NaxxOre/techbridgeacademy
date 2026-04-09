@@ -20,6 +20,7 @@ import AssignmentPage from "./pages/AssignmentPage";
 import QuizResults from "./pages/QuizResults";
 import NotFound from "./pages/NotFound";
 import VerifyInstructions from "@/pages/VerifyInstructions";
+import AppFooter from "@/components/AppFooter";
 const queryClient = new QueryClient();
 
 const App = () => (
@@ -31,22 +32,27 @@ const App = () => (
             <Toaster />
             <Sonner />
             <BrowserRouter>
-              <Routes>
-                <Route path="/" element={<Index />} />
-                <Route path="/courses" element={<Courses />} />
-                <Route path="/course/:id" element={<CourseDetail />} />
-                <Route path="/course/:id/learn" element={<CourseLearning />} />
-                <Route path="/course/:courseId/assignment/:assignmentId" element={<AssignmentPage />} />
-                <Route path="/course/:courseId/quiz/:assignmentId/results" element={<QuizResults />} />
-                <Route path="/learn/:id" element={<CourseLearning />} />
-                <Route path="/about" element={<About />} />
-                <Route path="/contact" element={<Contact />} />
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/admin" element={<AdminPanel />} />
-                <Route path="/verify-instructions" element={<VerifyInstructions />} />
-                <Route path="/assignment/:courseId/:moduleId/:assignmentId" element={<AssignmentPage />} />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
+              <div className="min-h-screen bg-background flex flex-col">
+                <div className="flex-1">
+                  <Routes>
+                    <Route path="/" element={<Index />} />
+                    <Route path="/courses" element={<Courses />} />
+                    <Route path="/course/:id" element={<CourseDetail />} />
+                    <Route path="/course/:id/learn" element={<CourseLearning />} />
+                    <Route path="/course/:courseId/assignment/:assignmentId" element={<AssignmentPage />} />
+                    <Route path="/course/:courseId/quiz/:assignmentId/results" element={<QuizResults />} />
+                    <Route path="/learn/:id" element={<CourseLearning />} />
+                    <Route path="/about" element={<About />} />
+                    <Route path="/contact" element={<Contact />} />
+                    <Route path="/dashboard" element={<Dashboard />} />
+                    <Route path="/admin" element={<AdminPanel />} />
+                    <Route path="/verify-instructions" element={<VerifyInstructions />} />
+                    <Route path="/assignment/:courseId/:moduleId/:assignmentId" element={<AssignmentPage />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </div>
+                <AppFooter />
+              </div>
             </BrowserRouter>
           </TooltipProvider>
         </CourseProvider>

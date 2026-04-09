@@ -22,6 +22,7 @@ import { Course, useCourseContext } from '@/contexts/CourseContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
+import { fetchCertificates } from '@/lib/portalApi';
 
 type Panel = 'courses' | 'certificates';
 
@@ -44,7 +45,9 @@ type DbCertificate = {
   user_name: string;
   issue_date: string;
   image_path: string;
-  image_url: string | null; // public URL if bucket is public
+  image_url: string | null;
+  issued_by: string | null;
+  signed_url: string | null;
 };
 
 const Dashboard = () => {
@@ -114,24 +117,23 @@ const Dashboard = () => {
 
   const loadCertificates = async () => {
     if (!user) return;
-    const { data, error } = await supabase
-      .from('certificates')
-      .select('*')
-      .eq('user_id', user.id)
-      .order('issue_date', { ascending: false });
+    try {
+      const data = await fetchCertificates({
+        scope: 'student',
+        userId: user.id,
+        userEmail: user.email,
+      });
 
-    if (error) {
+      setCertificates((data || []) as DbCertificate[]);
+      const map: Record<string, boolean> = {};
+      (data || []).forEach((c) => {
+        map[c.course_id] = true;
+      });
+      setCourseHasCert(map);
+    } catch (error) {
       console.error('loadCertificates', error);
       setCertificates([]);
-      return;
     }
-
-    setCertificates((data || []) as DbCertificate[]);
-    const map: Record<string, boolean> = {};
-    (data || []).forEach((c) => {
-      map[c.course_id] = true;
-    });
-    setCourseHasCert(map);
   };
 
   useEffect(() => {
@@ -168,31 +170,12 @@ const Dashboard = () => {
 
   const handleCertificateDownload = async (cert: DbCertificate) => {
     try {
-      if (cert.image_path) {
-        const { data, error } = await supabase.storage
-          .from('certificates')
-          .download(cert.image_path);
-        if (error) throw error;
-
-        const blob = data;
-        const url = URL.createObjectURL(blob);
+      if (cert.signed_url) {
         const a = document.createElement('a');
-        a.href = url;
-        const ext = cert.image_path.split('.').pop() || 'png';
-        a.download = `${cert.course_name.replace(/\s+/g, '_')}_Certificate.${ext}`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
-        toast({ title: 'Certificate Downloaded!' });
-        return;
-      }
-
-      if (cert.image_url) {
-        const a = document.createElement('a');
-        a.href = cert.image_url;
+        a.href = cert.signed_url;
         a.download = `${cert.course_name.replace(/\s+/g, '_')}_Certificate`;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -200,7 +183,7 @@ const Dashboard = () => {
         return;
       }
 
-      throw new Error('No file path or URL found.');
+      throw new Error('No certificate file is available yet.');
     } catch (err: any) {
       console.error(err);
       toast({
@@ -517,11 +500,17 @@ const Dashboard = () => {
                   </CardHeader>
                   <CardContent className="space-y-3">
                     <div className="rounded-lg overflow-hidden border">
-                      <img
-                        src={cert.image_url ?? ''}
-                        alt={`${cert.course_name} certificate`}
-                        className="w-full object-cover max-h-64"
-                      />
+                      {cert.signed_url ? (
+                        <img
+                          src={cert.signed_url}
+                          alt={`${cert.course_name} certificate`}
+                          className="w-full object-cover max-h-64"
+                        />
+                      ) : (
+                        <div className="p-6 text-sm text-gray-500 text-center">
+                          Certificate preview will appear here when available.
+                        </div>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <Button
@@ -532,11 +521,11 @@ const Dashboard = () => {
                         <Download className="w-4 h-4 mr-1" />
                         Download
                       </Button>
-                      {cert.image_url && (
+                      {cert.signed_url && (
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => window.open(cert.image_url!, '_blank')}
+                          onClick={() => window.open(cert.signed_url!, '_blank')}
                         >
                           <Maximize2 className="w-4 h-4 mr-1" />
                           View Full Size

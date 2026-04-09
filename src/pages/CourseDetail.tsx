@@ -23,7 +23,7 @@ import { useCourseContext } from '@/contexts/CourseContext';
 import { useToast } from '@/components/ui/use-toast';
 import Navbar from '@/components/Navbar';
 import PaymentForm from '@/components/PaymentForm';
-import { supabase } from '@/integrations/supabase/client';
+import { fetchStudentCourseStatus } from '@/lib/portalApi';
 
 const CourseDetail = () => {
   const { id } = useParams();
@@ -66,38 +66,16 @@ const CourseDetail = () => {
 
       try {
         await refreshEnrollmentRequests();
-        const actuallyEnrolled = await isUserEnrolled(courseId);
-        setIsEnrolled(actuallyEnrolled);
+        const status = await fetchStudentCourseStatus({
+          courseId,
+          userId: user.id,
+          userEmail: user.email,
+        });
+        setIsEnrolled(status.isEnrolled);
+        setEnrollmentStatus(status.enrollmentStatus);
+        setPaymentStatus(status.paymentStatus);
       } catch (e) {
-        console.error('Failed to verify enrollment', e);
-      }
-
-      try {
-        const { data: latestReq } = await supabase
-          .from('enrollment_requests')
-          .select('status, request_date')
-          .eq('user_id', user.id)
-          .eq('course_id', courseId)
-          .order('request_date', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        setEnrollmentStatus(latestReq?.status ?? null);
-      } catch (e) {
-        console.error('Failed to load enrollment status', e);
-      }
-
-      try {
-        const { data: latestOrder } = await supabase
-          .from('payment_orders')
-          .select('status, submitted_at')
-          .eq('student_email', user.email)
-          .eq('course_id', courseId)
-          .order('submitted_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        setPaymentStatus(latestOrder?.status ?? null);
-      } catch (e) {
-        console.error('Failed to load payment status', e);
+        console.error('Failed to load course status', e);
       }
     };
 
@@ -157,27 +135,17 @@ const CourseDetail = () => {
 
     try {
       if (user?.id && user?.email) {
-        const { data: paymentOrders } = await supabase
-          .from('payment_orders')
-          .select('status')
-          .eq('student_email', user.email)
-          .eq('course_id', courseId)
-          .order('created_at', { ascending: false })
-          .limit(1);
-        if (paymentOrders && paymentOrders.length > 0) setPaymentStatus(paymentOrders[0].status);
-
-        const { data: enrollmentRequests } = await supabase
-          .from('enrollment_requests')
-          .select('status')
-          .eq('user_id', user.id)
-          .eq('course_id', courseId)
-          .order('created_at', { ascending: false })
-          .limit(1);
-        if (enrollmentRequests && enrollmentRequests.length > 0)
-          setEnrollmentStatus(enrollmentRequests[0].status);
+        const status = await fetchStudentCourseStatus({
+          courseId,
+          userId: user.id,
+          userEmail: user.email,
+        });
+        setPaymentStatus(status.paymentStatus);
+        setEnrollmentStatus(status.enrollmentStatus);
+        setIsEnrolled(status.isEnrolled);
       }
     } catch (e) {
-      console.error('Failed to load payment status', e);
+      console.error('Failed to load course status', e);
     }
   };
 

@@ -1,4 +1,3 @@
-
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -6,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
 import Navbar from '@/components/Navbar';
-import { Mail, Phone, MapPin, Clock, Send, MessageSquare } from 'lucide-react';
+import { Mail, Clock, Send, MessageSquare, Youtube, Facebook } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 
 const Contact = () => {
@@ -22,7 +21,7 @@ const Contact = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
-    
+
     try {
       const { error } = await supabase
         .from('contact_messages')
@@ -47,7 +46,7 @@ const Contact = () => {
         title: "Message sent!",
         description: "We'll get back to you as soon as possible.",
       });
-      
+
       setFormData({ name: '', email: '', subject: '', message: '' });
     } catch (error) {
       console.error('Error submitting contact form:', error);
@@ -68,21 +67,19 @@ const Contact = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <Navbar onOpenAuth={() => {}} />
-      
+
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-        {/* Hero Section */}
         <div className="text-center mb-12 sm:mb-16">
           <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold text-gray-900 mb-4 sm:mb-6">
             Get In Touch
           </h1>
           <p className="text-lg sm:text-xl text-gray-600 max-w-3xl mx-auto px-4">
-            Have questions about our courses or platform? We're here to help! 
-            Reach out to us and we'll respond as soon as possible.
+            Have questions about our courses or platform? We&apos;re here to help! Reach out to us and we&apos;ll
+            respond as soon as possible.
           </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
-          {/* Contact Information */}
           <div className="lg:col-span-1 order-2 lg:order-1">
             <div className="space-y-6">
               <Card className="border-0 shadow-lg rounded-2xl">
@@ -99,33 +96,27 @@ const Contact = () => {
                     </div>
                     <div className="min-w-0">
                       <h3 className="font-semibold text-gray-900 mb-1 text-sm sm:text-base">Email</h3>
-                      <p className="text-gray-600 text-sm break-all">support@learningplatform.com</p>
-                      <p className="text-gray-600 text-sm break-all">admissions@learningplatform.com</p>
+                      <p className="text-gray-600 text-sm break-all">techbridgeacademymyanmar@gmail.com</p>
                     </div>
                   </div>
 
                   <div className="flex items-start space-x-3 sm:space-x-4">
-                    <div className="bg-green-100 rounded-full p-2 sm:p-3 flex-shrink-0">
-                      <Phone className="w-5 h-5 sm:w-6 sm:h-6 text-green-600" />
+                    <div className="bg-red-100 rounded-full p-2 sm:p-3 flex-shrink-0">
+                      <Youtube className="w-5 h-5 sm:w-6 sm:h-6 text-red-600" />
                     </div>
                     <div>
-                      <h3 className="font-semibold text-gray-900 mb-1 text-sm sm:text-base">Phone</h3>
-                      <p className="text-gray-600 text-sm">+95 9 123 456 789</p>
-                      <p className="text-gray-600 text-sm">+95 1 234 5678</p>
+                      <h3 className="font-semibold text-gray-900 mb-1 text-sm sm:text-base">YouTube</h3>
+                      <p className="text-gray-600 text-sm">@techbridgeacademymyanmar</p>
                     </div>
                   </div>
 
                   <div className="flex items-start space-x-3 sm:space-x-4">
-                    <div className="bg-purple-100 rounded-full p-2 sm:p-3 flex-shrink-0">
-                      <MapPin className="w-5 h-5 sm:w-6 sm:h-6 text-purple-600" />
+                    <div className="bg-blue-100 rounded-full p-2 sm:p-3 flex-shrink-0">
+                      <Facebook className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" />
                     </div>
                     <div>
-                      <h3 className="font-semibold text-gray-900 mb-1 text-sm sm:text-base">Address</h3>
-                      <p className="text-gray-600 text-sm">
-                        123 Digital Learning Street<br />
-                        Yangon, Myanmar<br />
-                        11181
-                      </p>
+                      <h3 className="font-semibold text-gray-900 mb-1 text-sm sm:text-base">Facebook</h3>
+                      <p className="text-gray-600 text-sm">Tech Bridge Academy Myanmar</p>
                     </div>
                   </div>
 
@@ -136,8 +127,8 @@ const Contact = () => {
                     <div>
                       <h3 className="font-semibold text-gray-900 mb-1 text-sm sm:text-base">Office Hours</h3>
                       <p className="text-gray-600 text-sm">
-                        Monday - Friday: 9:00 AM - 6:00 PM<br />
-                        Saturday: 10:00 AM - 4:00 PM<br />
+                        Monday - Friday: 9:00 AM - 11:00 PM<br />
+                        Saturday: 8:00 AM - 11:00 PM<br />
                         Sunday: Closed
                       </p>
                     </div>
@@ -147,21 +138,16 @@ const Contact = () => {
 
               <Card className="border-0 shadow-lg rounded-2xl">
                 <CardContent className="p-4 sm:p-6">
-                  <h3 className="font-bold text-lg mb-4">Quick Response</h3>
+                  <h3 className="font-bold text-lg mb-4">What payment methods do you accept?</h3>
                   <p className="text-gray-600 mb-4 text-sm">
-                    Need immediate assistance? Our support team typically responds within:
+                    We accept various payment methods including mobile banking, and local payment solutions popular in
+                    Myanmar.
                   </p>
-                  <ul className="space-y-2 text-gray-600 text-sm">
-                    <li>• Email inquiries: Within 2-4 hours</li>
-                    <li>• Technical support: Within 1 hour</li>
-                    <li>• Course questions: Same day</li>
-                  </ul>
                 </CardContent>
               </Card>
             </div>
           </div>
 
-          {/* Contact Form */}
           <div className="lg:col-span-2 order-1 lg:order-2">
             <Card className="border-0 shadow-lg rounded-2xl">
               <CardHeader className="pb-4">
@@ -241,7 +227,6 @@ const Contact = () => {
           </div>
         </div>
 
-        {/* FAQ Section */}
         <div className="mt-12 sm:mt-16">
           <h2 className="text-2xl sm:text-3xl font-bold text-center text-gray-900 mb-8 sm:mb-12">
             Frequently Asked Questions
@@ -251,8 +236,8 @@ const Contact = () => {
               <CardContent className="p-4 sm:p-6">
                 <h3 className="font-bold text-base sm:text-lg mb-3">How do I enroll in a course?</h3>
                 <p className="text-gray-600 text-sm sm:text-base">
-                  Browse our course catalog, select a course, and request enrollment. 
-                  Our admin team will review and approve your request within 24 hours.
+                  Browse our course catalog, select a course, and request enrollment. Our admin team will review and
+                  approve your request within 24 hours.
                 </p>
               </CardContent>
             </Card>
@@ -261,8 +246,8 @@ const Contact = () => {
               <CardContent className="p-4 sm:p-6">
                 <h3 className="font-bold text-base sm:text-lg mb-3">Do you offer certificates?</h3>
                 <p className="text-gray-600 text-sm sm:text-base">
-                  Yes! Most of our courses include completion certificates that you can 
-                  use to showcase your new skills to employers.
+                  Yes! Most of our courses include completion certificates that you can use to showcase your new skills
+                  to employers.
                 </p>
               </CardContent>
             </Card>
@@ -271,8 +256,8 @@ const Contact = () => {
               <CardContent className="p-4 sm:p-6">
                 <h3 className="font-bold text-base sm:text-lg mb-3">Can I access courses offline?</h3>
                 <p className="text-gray-600 text-sm sm:text-base">
-                  Currently, our courses require an internet connection. However, you can 
-                  download course materials and resources for offline study.
+                  Currently, our courses require an internet connection. However, you can download course materials and
+                  resources for offline study.
                 </p>
               </CardContent>
             </Card>
@@ -281,8 +266,8 @@ const Contact = () => {
               <CardContent className="p-4 sm:p-6">
                 <h3 className="font-bold text-base sm:text-lg mb-3">What payment methods do you accept?</h3>
                 <p className="text-gray-600 text-sm sm:text-base">
-                  We accept various payment methods including mobile banking, credit cards, 
-                  and local payment solutions popular in Myanmar.
+                  We accept various payment methods including mobile banking, and local payment solutions popular in
+                  Myanmar.
                 </p>
               </CardContent>
             </Card>

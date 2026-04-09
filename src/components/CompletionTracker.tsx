@@ -11,6 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import CertificateUploadDialog from './CertificateUploadDialog';
 import { supabase } from '@/integrations/supabase/client';
 import { notifyAdminTelegram } from '@/lib/telegramNotifications';
+import { fetchCertificates, issueCertificateViaApi } from '@/lib/portalApi';
 
 interface UserProgress {
   userId: string;
@@ -57,12 +58,18 @@ const CompletionTracker = () => {
   /** ---- helpers ---- */
 
   const fetchAllCertificates = async (): Promise<DbCertificate[]> => {
-    const { data, error } = await supabase.from('certificates').select('*');
-    if (error) {
+    if (!user) return [];
+    try {
+      const data = await fetchCertificates({
+        scope: 'admin',
+        userId: user.id,
+        userEmail: user.email,
+      });
+      return (data || []) as DbCertificate[];
+    } catch (error) {
       console.error('Error fetching certificates:', error);
       return [];
     }
-    return (data || []) as DbCertificate[];
   };
 
   const calculateUserProgress = async () => {
@@ -136,40 +143,15 @@ const CompletionTracker = () => {
     if (!selectedUserProgress || !user) return;
 
     try {
-      // 1) Upload to Storage (bucket: certificates)
-      const ext = file.name.split('.').pop() || 'png';
-      const path = `${selectedUserProgress.userId}/${selectedUserProgress.courseId}/certificate.${ext}`;
-
-      // upsert behavior
-      await supabase.storage.from('certificates').remove([path]).catch(() => {});
-      const { error: uploadErr } = await supabase.storage
-        .from('certificates')
-        .upload(path, file, {
-          upsert: true,
-          contentType: file.type || 'image/png',
-          cacheControl: '3600',
-        });
-      if (uploadErr) throw uploadErr;
-
-      // 2) Public URL (use createSignedUrl if bucket is private)
-      const { data: pub } = supabase.storage.from('certificates').getPublicUrl(path);
-      const imageUrl = pub.publicUrl;
-
-      // 3) Insert certificate row (unique per user+course)
-      const { data: certRow, error: insertErr } = await supabase
-        .from('certificates')
-        .insert({
-          user_id: selectedUserProgress.userId,
-          course_id: selectedUserProgress.courseId,
-          course_name: selectedUserProgress.courseName,
-          user_name: selectedUserProgress.userName,
-          image_path: path,
-          image_url: imageUrl,
-          issued_by: user.id,
-        })
-        .select('id')
-        .single();
-      if (insertErr) throw insertErr;
+      const certRow = await issueCertificateViaApi({
+        actorId: user.id,
+        actorEmail: user.email,
+        targetUserId: selectedUserProgress.userId,
+        targetUserName: selectedUserProgress.userName,
+        courseId: selectedUserProgress.courseId,
+        courseName: selectedUserProgress.courseName,
+        file,
+      });
 
       if (certRow?.id) {
         void notifyAdminTelegram({

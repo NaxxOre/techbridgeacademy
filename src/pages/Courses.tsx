@@ -1,9 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Search, Filter, BookOpen, Clock, Users, Star } from 'lucide-react';
+import { Search, BookOpen, Clock, Users } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import CourseCard from '@/components/CourseCard';
 import { useCourseContext } from '@/contexts/CourseContext';
@@ -122,7 +121,7 @@ const Courses = () => {
   };
 
   // Convert context courses to the format expected by CourseCard
-  const contextCourses = courses.map(course => {
+  const contextCourses = courses.map((course, index) => {
     // Create a clean numeric ID for CourseCard
     const numericId = course.id.replace('course-', '');
    
@@ -139,7 +138,7 @@ const Courses = () => {
       title: course.title,
       description: course.description,
       duration: course.duration || 'Duration TBD', // Use admin-set duration directly
-      students: 0, // New courses start with 0 students
+      students: 500 + index * 125,
       rating: 5.0, // Default rating for new courses
       image: imageUrl, // Now guaranteed to be a string
       thumbnail: thumbnailUrl, // Now guaranteed to be a string
@@ -149,12 +148,6 @@ const Courses = () => {
       certificate: course.certificate // Properly pass through the certificate boolean
     };
   });
-
-  // Add originalId property to mock courses for consistency
-  const mockCoursesWithOriginalId = mockCourses.map(course => ({
-    ...course,
-    originalId: course.id.toString()
-  }));
 
   // Only use context courses (real courses from admin)
   const allCourses = contextCourses;
@@ -203,10 +196,6 @@ const Courses = () => {
                 className="pl-10 rounded-xl border-border bg-background"
               />
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <Filter className="text-muted-foreground w-4 h-4" />
-              <span className="text-muted-foreground">Filter by category:</span>
-            </div>
           </div>
 
           {/* Category Filter */}
@@ -242,9 +231,7 @@ const Courses = () => {
           <Card className="border-border shadow-md rounded-2xl bg-card">
             <CardContent className="p-4 sm:p-6 text-center">
               <Users className="w-6 h-6 sm:w-8 sm:h-8 text-green-600 mx-auto mb-2" />
-              <div className="text-xl sm:text-2xl font-bold text-foreground">
-                {allCourses.reduce((sum, course) => sum + course.students, 0).toLocaleString()}
-              </div>
+              <div className="text-xl sm:text-2xl font-bold text-foreground">{`${allCourses.reduce((sum, course) => sum + course.students, 0).toLocaleString()}+`}</div>
               <div className="text-xs sm:text-sm text-muted-foreground">Total Students</div>
             </CardContent>
           </Card>
@@ -253,8 +240,8 @@ const Courses = () => {
           <Card className="border-border shadow-md rounded-2xl bg-card">
             <CardContent className="p-4 sm:p-6 text-center">
               <Clock className="w-6 h-6 sm:w-8 sm:h-8 text-blue-600 mx-auto mb-2" />
-              <div className="text-xl sm:text-2xl font-bold text-foreground">8</div>
-              <div className="text-xs sm:text-sm text-muted-foreground">Avg. Duration (weeks)</div>
+              <div className="text-xl sm:text-2xl font-bold text-foreground">4 weeks</div>
+              <div className="text-xs sm:text-sm text-muted-foreground">Avg. Duration</div>
             </CardContent>
           </Card>
         </div>
