@@ -44,10 +44,20 @@ function getDisplayName(user?: TelegramUser) {
   return value || null;
 }
 
-function extractStartToken(text?: string | null) {
+function extractVerificationToken(text?: string | null) {
   if (!text) return null;
-  const match = text.trim().match(/^\/start(?:@\w+)?(?:\s+(.+))?$/i);
-  return match?.[1]?.trim() || null;
+  const trimmed = text.trim();
+  const startMatch = trimmed.match(/^\/start(?:@\w+)?(?:\s+(.+))?$/i);
+  if (startMatch?.[1]?.trim()) {
+    return startMatch[1].trim();
+  }
+
+  // Allow users to paste the raw verification code directly into chat.
+  if (/^[a-f0-9]{16,128}$/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  return null;
 }
 
 async function sendTelegramMessage(chatId: number | string, text: string) {
@@ -94,11 +104,11 @@ export async function POST(request: Request) {
     return json({ ok: true, ignored: true, reason: "missing_chat" });
   }
 
-  const token = extractStartToken(message?.text);
+  const token = extractVerificationToken(message?.text);
   if (!token) {
     await sendTelegramMessage(
       chatId,
-      "Open the verification button from the website, then tap Start here so I can link your Telegram account."
+      "Send /start from the website button or paste your verification code here so I can link your Telegram account."
     );
     return json({ ok: true, ignored: true, reason: "missing_start_token" });
   }

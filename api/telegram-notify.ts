@@ -29,6 +29,16 @@ type EventContext = {
   target: DeliveryTarget;
 };
 
+type DeliveryResult = {
+  eventKey: string;
+  eventType: NotificationRequest["type"];
+  channel: DeliveryChannel;
+  status: "sent" | "failed" | "deduped";
+  reason?: string;
+  target?: string;
+  sentCount?: number;
+};
+
 type SubmissionSnapshot = {
   submission: {
     id: string;
@@ -325,8 +335,8 @@ async function buildEnrollmentRequestStatusContext(requestId: string): Promise<E
   };
 }
 
-async function buildPaymentOrderCreatedContext(orderId: string): Promise<EventContext | null> {
-  if (!supabase) return null;
+async function buildPaymentOrderCreatedContexts(orderId: string): Promise<EventContext[]> {
+  if (!supabase) return [];
 
   const { data, error } = await supabase
     .from("payment_orders")
@@ -337,26 +347,44 @@ async function buildPaymentOrderCreatedContext(orderId: string): Promise<EventCo
     .maybeSingle();
 
   if (error) throw new Error(error.message);
-  if (!data) return null;
+  if (!data) return [];
 
-  const target = getAdminTarget();
-  return {
-    eventKey: withChannelSuffix(`payment_order_created:${data.id}`, target.channel),
-    eventType: "payment_order_created",
-    text: [
-      "New payment submission",
-      `Course: ${data.course_title || data.course_id}`,
-      `Price: ${data.course_price}`,
-      `Student: ${data.student_name}`,
-      `Email: ${data.student_email}`,
-      `Phone: ${data.student_phone || "-"}`,
-      `Status: ${data.status}`,
-      `Submitted: ${formatDate(data.submitted_at)}`,
-      `Order ID: ${data.id}`,
-    ].join("\n"),
-    payload: data as Record<string, unknown>,
-    target,
-  };
+  const adminTarget = getAdminTarget();
+  const studentTarget = await resolveStudentTargetByEmail(data.student_email, data.student_name);
+
+  return [
+    {
+      eventKey: withChannelSuffix(`payment_order_created:${data.id}`, adminTarget.channel),
+      eventType: "payment_order_created",
+      text: [
+        "New payment submission",
+        `Course: ${data.course_title || data.course_id}`,
+        `Price: ${data.course_price}`,
+        `Student: ${data.student_name}`,
+        `Email: ${data.student_email}`,
+        `Phone: ${data.student_phone || "-"}`,
+        `Status: ${data.status}`,
+        `Submitted: ${formatDate(data.submitted_at)}`,
+        `Order ID: ${data.id}`,
+      ].join("\n"),
+      payload: data as Record<string, unknown>,
+      target: adminTarget,
+    },
+    {
+      eventKey: withChannelSuffix(`payment_order_created:${data.id}`, studentTarget.channel),
+      eventType: "payment_order_created",
+      text: [
+        "Payment submitted successfully",
+        `Course: ${data.course_title || data.course_id}`,
+        `Amount: ${data.course_price}`,
+        "Your payment proof has been submitted and is waiting for admin review.",
+        `Submitted: ${formatDate(data.submitted_at)}`,
+        `Status: ${data.status}`,
+      ].join("\n"),
+      payload: data as Record<string, unknown>,
+      target: studentTarget,
+    },
+  ];
 }
 
 async function buildPaymentOrderStatusContext(orderId: string): Promise<EventContext | null> {
@@ -573,8 +601,7 @@ async function buildCertificateIssuedContext(certificateId: string): Promise<Eve
     text: [
       "Your certificate is ready",
       `Course: ${courseTitle}`,
-      `Student: ${certificate.user_name || target.label || "-"}`,
-      certificate.image_url ? `Certificate: ${certificate.image_url}` : null,
+      "You can now view or download it from your dashboard.",
       `Issued: ${formatDate(certificate.issue_date || null)}`,
     ]
       .filter(Boolean)
@@ -584,32 +611,36 @@ async function buildCertificateIssuedContext(certificateId: string): Promise<Eve
   };
 }
 
-async function buildEventContext(body: NotificationRequest) {
+function compactContexts(...contexts: Array<EventContext | null | undefined>): EventContext[] {
+  return contexts.filter((context): context is EventContext => Boolean(context));
+}
+
+async function buildEventContexts(body: NotificationRequest): Promise<EventContext[]> {
   switch (body.type) {
     case "enrollment_request_created":
-      return buildEnrollmentRequestCreatedContext(body.requestId);
+      return compactContexts(await buildEnrollmentRequestCreatedContext(body.requestId));
     case "enrollment_request_status_changed":
-      return buildEnrollmentRequestStatusContext(body.requestId);
+      return compactContexts(await buildEnrollmentRequestStatusContext(body.requestId));
     case "payment_order_created":
-      return buildPaymentOrderCreatedContext(body.orderId);
+      return buildPaymentOrderCreatedContexts(body.orderId);
     case "payment_order_status_changed":
-      return buildPaymentOrderStatusContext(body.orderId);
+      return compactContexts(await buildPaymentOrderStatusContext(body.orderId));
     case "assignment_submitted":
-      return buildSubmissionCreatedContext(body.submissionId, body.type);
+      return compactContexts(await buildSubmissionCreatedContext(body.submissionId, body.type));
     case "quiz_submitted":
-      return buildSubmissionCreatedContext(body.submissionId, body.type);
+      return compactContexts(await buildSubmissionCreatedContext(body.submissionId, body.type));
     case "quiz_attempt_request_created":
-      return buildSubmissionCreatedContext(body.submissionId, body.type);
+      return compactContexts(await buildSubmissionCreatedContext(body.submissionId, body.type));
     case "submission_status_changed":
-      return buildSubmissionStatusContext(body.submissionId);
+      return compactContexts(await buildSubmissionStatusContext(body.submissionId));
     case "quiz_attempt_request_processed":
-      return buildQuizAttemptRequestProcessedContext(body.submissionId);
+      return compactContexts(await buildQuizAttemptRequestProcessedContext(body.submissionId));
     case "module_unlocked":
-      return buildModuleUnlockedContext(body.courseId, body.moduleId, body.userId);
+      return compactContexts(await buildModuleUnlockedContext(body.courseId, body.moduleId, body.userId));
     case "certificate_issued":
-      return buildCertificateIssuedContext(body.certificateId);
+      return compactContexts(await buildCertificateIssuedContext(body.certificateId));
     default:
-      return null;
+      return [];
   }
 }
 
@@ -629,53 +660,101 @@ export async function POST(request: Request) {
     return json({ ok: false, error: "invalid_json" }, 400);
   }
 
-  const context = await buildEventContext(body);
-  if (!context) {
+  const contexts = await buildEventContexts(body);
+  if (contexts.length === 0) {
     return json({ ok: false, error: "event_source_not_found" }, 404);
   }
 
-  const logState = await insertNotificationLog(
-    context.eventKey,
-    context.eventType,
-    context.target.channel,
-    context.payload
-  );
+  const results: DeliveryResult[] = [];
+  let sentCount = 0;
 
-  if (!logState.shouldSend) {
-    return json({ ok: true, deduped: true, reason: logState.reason || "skipped" });
-  }
+  for (const context of contexts) {
+    const logState = await insertNotificationLog(
+      context.eventKey,
+      context.eventType,
+      context.target.channel,
+      context.payload
+    );
 
-  if (context.target.chatIds.length === 0) {
-    await updateNotificationLog(context.eventKey, "failed", {
-      error: "telegram_chat_not_linked",
-      target: context.target.label || null,
-    });
-    return json({ ok: false, error: "telegram_chat_not_linked" }, 409);
-  }
-
-  try {
-    const providerResponses = [];
-
-    for (const chatId of context.target.chatIds) {
-      const response = await sendTelegramMessage(chatId, context.text);
-      providerResponses.push({
-        chatId,
-        messageId: response.result?.message_id ?? null,
+    if (!logState.shouldSend) {
+      results.push({
+        eventKey: context.eventKey,
+        eventType: context.eventType,
+        channel: context.target.channel,
+        status: "deduped",
+        reason: logState.reason || "skipped",
+        target: context.target.label,
       });
+      continue;
     }
 
-    await updateNotificationLog(context.eventKey, "sent", { responses: providerResponses });
-    return json({ ok: true, sent: providerResponses.length });
-  } catch (error) {
-    await updateNotificationLog(context.eventKey, "failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return json(
-      {
-        ok: false,
-        error: error instanceof Error ? error.message : "failed_to_send_telegram_message",
-      },
-      500
-    );
+    if (context.target.chatIds.length === 0) {
+      await updateNotificationLog(context.eventKey, "failed", {
+        error: "telegram_chat_not_linked",
+        target: context.target.label || null,
+      });
+      results.push({
+        eventKey: context.eventKey,
+        eventType: context.eventType,
+        channel: context.target.channel,
+        status: "failed",
+        reason: "telegram_chat_not_linked",
+        target: context.target.label,
+      });
+      continue;
+    }
+
+    try {
+      const providerResponses = [];
+
+      for (const chatId of context.target.chatIds) {
+        const response = await sendTelegramMessage(chatId, context.text);
+        providerResponses.push({
+          chatId,
+          messageId: response.result?.message_id ?? null,
+        });
+      }
+
+      await updateNotificationLog(context.eventKey, "sent", { responses: providerResponses });
+      sentCount += providerResponses.length;
+      results.push({
+        eventKey: context.eventKey,
+        eventType: context.eventType,
+        channel: context.target.channel,
+        status: "sent",
+        target: context.target.label,
+        sentCount: providerResponses.length,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await updateNotificationLog(context.eventKey, "failed", {
+        error: message,
+      });
+      results.push({
+        eventKey: context.eventKey,
+        eventType: context.eventType,
+        channel: context.target.channel,
+        status: "failed",
+        reason: message,
+        target: context.target.label,
+      });
+    }
   }
+
+  const deliveredOrDeduped = results.some((result) => result.status === "sent" || result.status === "deduped");
+  const onlyMissingStudentLinks =
+    results.length > 0 &&
+    results.every(
+      (result) => result.status === "failed" && result.reason === "telegram_chat_not_linked"
+    );
+
+  if (!deliveredOrDeduped && !onlyMissingStudentLinks) {
+    return json({ ok: false, results }, 500);
+  }
+
+  return json({
+    ok: true,
+    sent: sentCount,
+    results,
+  });
 }
