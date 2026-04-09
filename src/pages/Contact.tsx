@@ -138,11 +138,15 @@ const Contact = () => {
 
               <Card className="border-0 shadow-lg rounded-2xl">
                 <CardContent className="p-4 sm:p-6">
-                  <h3 className="font-bold text-lg mb-4">What payment methods do you accept?</h3>
+                  <h3 className="font-bold text-lg mb-4">Quick Response</h3>
                   <p className="text-gray-600 mb-4 text-sm">
-                    We accept various payment methods including mobile banking, and local payment solutions popular in
-                    Myanmar.
+                    Need immediate assistance? Our support team typically responds within:
                   </p>
+                  <div className="space-y-2 text-sm text-gray-600">
+                    <p>Email inquiries: Within 24 hours</p>
+                    <p>Technical support: Within 3 hours</p>
+                    <p>Course questions: Same day</p>
+                  </div>
                 </CardContent>
               </Card>
             </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -6,20 +6,11 @@ import { Search, BookOpen, Clock, Users } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import CourseCard from '@/components/CourseCard';
 import { useCourseContext } from '@/contexts/CourseContext';
-import { useAuth } from '@/contexts/AuthContext';
 
 const Courses = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const { courses } = useCourseContext();
-  const { refreshEnrollmentRequests } = useAuth();
-
-  // Refresh enrollment data when component mounts
-  useEffect(() => {
-    refreshEnrollmentRequests();
-  }, [refreshEnrollmentRequests]);
-
-
 
   // Extended mock courses data as fallback
   const mockCourses = [

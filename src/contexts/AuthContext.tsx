@@ -1,5 +1,14 @@
 
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  ReactNode,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef
+} from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { notifyAdminTelegram } from '@/lib/telegramNotifications';
 
@@ -48,22 +57,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [enrollmentRequests, setEnrollmentRequests] = useState<EnrollmentRequest[]>([]);
-
-  // Load data from database and localStorage on initialization
-  useEffect(() => {
-    loadEnrollmentRequests();
-    
-    // Check for saved user session
-    const savedCurrentUser = localStorage.getItem('currentUser');
-    if (savedCurrentUser) {
-      try {
-        setUser(JSON.parse(savedCurrentUser));
-      } catch (error) {
-        console.error('Error loading user from localStorage:', error);
-        localStorage.removeItem('currentUser');
-      }
-    }
-  }, []);
+  const enrollmentRequestsLoadRef = useRef<Promise<void> | null>(null);
 
   // Save enrollment requests to localStorage whenever they change
   useEffect(() => {
@@ -79,21 +73,27 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [user]);
 
-  const loadEnrollmentRequests = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('enrollment_requests')
-        .select('*');
-      
-      if (error) {
-        console.error('Error loading enrollment requests:', error);
-        // Fallback to localStorage
-        const savedRequests = localStorage.getItem('enrollmentRequests');
-        if (savedRequests) {
-          setEnrollmentRequests(JSON.parse(savedRequests));
+  const loadEnrollmentRequests = useCallback(async () => {
+    if (enrollmentRequestsLoadRef.current) {
+      return enrollmentRequestsLoadRef.current;
+    }
+
+    const task = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('enrollment_requests')
+          .select('*');
+
+        if (error) {
+          console.error('Error loading enrollment requests:', error);
+          const savedRequests = localStorage.getItem('enrollmentRequests');
+          if (savedRequests) {
+            setEnrollmentRequests(JSON.parse(savedRequests));
+          }
+          return;
         }
-      } else {
-        const requests: EnrollmentRequest[] = data.map(req => ({
+
+        const requests: EnrollmentRequest[] = (data || []).map(req => ({
           id: req.id,
           userId: req.user_id,
           courseId: req.course_id,
@@ -104,13 +104,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           requestDate: req.request_date
         }));
         setEnrollmentRequests(requests);
+      } catch (error) {
+        console.error('Error loading enrollment requests:', error);
+      } finally {
+        enrollmentRequestsLoadRef.current = null;
       }
-    } catch (error) {
-      console.error('Error loading enrollment requests:', error);
-    }
-  };
+    })();
 
-  const login = async (email: string, password: string): Promise<boolean> => {
+    enrollmentRequestsLoadRef.current = task;
+    return task;
+  }, []);
+
+  useEffect(() => {
+    void loadEnrollmentRequests();
+    
+    // Check for saved user session
+    const savedCurrentUser = localStorage.getItem('currentUser');
+    if (savedCurrentUser) {
+      try {
+        setUser(JSON.parse(savedCurrentUser));
+      } catch (error) {
+        console.error('Error loading user from localStorage:', error);
+        localStorage.removeItem('currentUser');
+      }
+    }
+  }, [loadEnrollmentRequests]);
+
+  const login = useCallback(async (email: string, password: string): Promise<boolean> => {
     try {
       console.log('Login attempt for email:', email);
       
@@ -148,14 +168,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.error('Login error:', error);
       return false;
     }
-  };
+  }, []);
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setUser(null);
     console.log('User logged out');
-  };
+  }, []);
 
-  const signup = async (email: string, password: string, name: string): Promise<boolean> => {
+  const signup = useCallback(async (email: string, password: string, name: string): Promise<boolean> => {
     try {
       console.log('Signup attempt for email:', email);
       
@@ -208,9 +228,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.error('Signup error:', error);
       return false;
     }
-  };
+  }, []);
 
-  const requestEnrollment = async (courseId: string, courseTitle: string): Promise<{ success: boolean }> => {
+  const requestEnrollment = useCallback(async (courseId: string, courseTitle: string): Promise<{ success: boolean }> => {
     if (!user) {
       console.log('No user found for enrollment request');
       return { success: false };
@@ -257,11 +277,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.error('Error creating enrollment request:', error);
       return { success: false };
     }
-  };
+  }, [user]);
 
-  const getEnrollmentRequests = () => enrollmentRequests;
+  const getEnrollmentRequests = useCallback(() => enrollmentRequests, [enrollmentRequests]);
 
-  const updateEnrollmentRequest = async (requestId: string, status: 'approved' | 'rejected') => {
+  const updateEnrollmentRequest = useCallback(async (requestId: string, status: 'approved' | 'rejected') => {
     try {
       const request = enrollmentRequests.find(req => req.id === requestId);
       const { error } = await supabase
@@ -317,21 +337,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch (error) {
       console.error('Error updating enrollment request:', error);
     }
-  };
+  }, [enrollmentRequests]);
 
-  const getUserEnrollments = () => {
+  const getUserEnrollments = useCallback(() => {
     if (!user) {
-      console.log('No user found for getting enrollments');
       return [];
     }
-    const enrollments = enrollmentRequests
+    return Array.from(new Set(enrollmentRequests
       .filter(req => req.userId === user.id && req.status === 'approved')
-      .map(req => req.courseId);
-    console.log('User enrollments:', enrollments);
-    return enrollments;
-  };
+      .map(req => req.courseId)));
+  }, [enrollmentRequests, user]);
 
-  const isUserEnrolled = async (courseId: string): Promise<boolean> => {
+  const hasApprovedEnrollmentRequest = useCallback((courseId: string): boolean => {
+    if (!user) return false;
+    const userRequests = enrollmentRequests
+      .filter(req => req.userId === user.id && req.courseId === courseId)
+      .sort((a, b) => new Date(b.requestDate).getTime() - new Date(a.requestDate).getTime());
+    
+    const latestRequest = userRequests[0];
+    return latestRequest?.status === 'approved';
+  }, [enrollmentRequests, user]);
+
+  const isUserEnrolled = useCallback(async (courseId: string): Promise<boolean> => {
     if (!user) return false;
     
     try {
@@ -346,70 +373,62 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       if (error) {
         console.error('Error checking enrollments table:', error);
-        // Fallback: check if user has approved enrollment request
         return hasApprovedEnrollmentRequest(courseId);
       }
       
       if (enrollment) {
-        console.log(`User ${user.id} is enrolled in course ${courseId} via enrollments table`);
         return true;
       }
       
-      // If no enrollment found, check if user has approved enrollment request
-      const hasApproved = hasApprovedEnrollmentRequest(courseId);
-      if (hasApproved) {
-        console.log(`User ${user.id} has approved enrollment request for course ${courseId} but no enrollment record`);
-      } else {
-        console.log(`User ${user.id} is NOT enrolled in course ${courseId} - no active enrollment found`);
-      }
-      return hasApproved;
+      return hasApprovedEnrollmentRequest(courseId);
     } catch (error) {
       console.error('Error checking enrollment:', error);
       return false;
     }
-  };
+  }, [hasApprovedEnrollmentRequest, user]);
 
-  const hasApprovedEnrollmentRequest = (courseId: string): boolean => {
+  const hasUserPendingRequest = useCallback((courseId: string) => {
     if (!user) return false;
     const userRequests = enrollmentRequests
       .filter(req => req.userId === user.id && req.courseId === courseId)
       .sort((a, b) => new Date(b.requestDate).getTime() - new Date(a.requestDate).getTime());
     
     const latestRequest = userRequests[0];
-    return latestRequest?.status === 'approved';
-  };
+    return latestRequest?.status === 'pending';
+  }, [enrollmentRequests, user]);
 
-  const hasUserPendingRequest = (courseId: string) => {
-    if (!user) return false;
-    // Check if the most recent request is pending (ignore older requests)
-    const userRequests = enrollmentRequests
-      .filter(req => req.userId === user.id && req.courseId === courseId)
-      .sort((a, b) => new Date(b.requestDate).getTime() - new Date(a.requestDate).getTime());
-    
-    const latestRequest = userRequests[0];
-    const hasPending = latestRequest?.status === 'pending';
-    console.log(`User ${user.id} has pending request for course ${courseId}:`, hasPending, 'Latest request:', latestRequest);
-    return hasPending;
-  };
-
-  const refreshEnrollmentRequests = async () => {
+  const refreshEnrollmentRequests = useCallback(async () => {
     await loadEnrollmentRequests();
-  };
+  }, [loadEnrollmentRequests]);
+
+  const contextValue = useMemo(() => ({
+    user,
+    login,
+    logout,
+    signup,
+    requestEnrollment,
+    getEnrollmentRequests,
+    updateEnrollmentRequest,
+    getUserEnrollments,
+    isUserEnrolled,
+    hasUserPendingRequest,
+    refreshEnrollmentRequests
+  }), [
+    user,
+    login,
+    logout,
+    signup,
+    requestEnrollment,
+    getEnrollmentRequests,
+    updateEnrollmentRequest,
+    getUserEnrollments,
+    isUserEnrolled,
+    hasUserPendingRequest,
+    refreshEnrollmentRequests
+  ]);
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      login,
-      logout,
-      signup,
-      requestEnrollment,
-      getEnrollmentRequests,
-      updateEnrollmentRequest,
-      getUserEnrollments,
-      isUserEnrolled,
-      hasUserPendingRequest,
-      refreshEnrollmentRequests
-    }}>
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

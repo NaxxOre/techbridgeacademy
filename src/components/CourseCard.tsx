@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import PaymentForm from './PaymentForm';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { fetchStudentCourseStatus } from '@/lib/portalApi';
 
 interface CourseCardProps {
@@ -34,7 +34,7 @@ interface CourseCardProps {
 
 const CourseCard = ({ course }: CourseCardProps) => {
   const navigate = useNavigate();
-  const { user, requestEnrollment, isUserEnrolled, hasUserPendingRequest, getEnrollmentRequests, refreshEnrollmentRequests } = useAuth();
+  const { user, isUserEnrolled, hasUserPendingRequest } = useAuth();
   const { toast } = useToast();
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [isEnrolling, setIsEnrolling] = useState(false);
@@ -51,25 +51,32 @@ const CourseCard = ({ course }: CourseCardProps) => {
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
   const [enrollmentStatus, setEnrollmentStatus] = useState<string | null>(null);
 
+  const loadStatuses = useCallback(async (force = false) => {
+    if (!user) {
+      setPaymentStatus(null);
+      setEnrollmentStatus(null);
+      setIsEnrolled(false);
+      return;
+    }
+
+    try {
+      const status = await fetchStudentCourseStatus({
+        courseId,
+        userId: user.id,
+        userEmail: user.email,
+        force,
+      });
+      setEnrollmentStatus(status.enrollmentStatus);
+      setPaymentStatus(status.paymentStatus);
+      setIsEnrolled(status.isEnrolled);
+    } catch (e) {
+      console.error('Failed to load course status', e);
+    }
+  }, [courseId, user]);
+
   useEffect(() => {
-    const fetchStatuses = async () => {
-      if (!user) { setPaymentStatus(null); setEnrollmentStatus(null); return; }
-      try {
-        await refreshEnrollmentRequests();
-        const status = await fetchStudentCourseStatus({
-          courseId,
-          userId: user.id,
-          userEmail: user.email,
-        });
-        setEnrollmentStatus(status.enrollmentStatus);
-        setPaymentStatus(status.paymentStatus);
-        setIsEnrolled(status.isEnrolled);
-      } catch (e) {
-        console.error('Failed to load course status', e);
-      }
-    };
-    fetchStatuses();
-  }, [user?.id, user?.email, courseId, refreshEnrollmentRequests]);
+    void loadStatuses();
+  }, [loadStatuses]);
 
   const hasApproved = (enrollmentStatus === 'approved') || isEnrolled;
   const hasRejected = (paymentStatus === 'rejected') || (enrollmentStatus === 'rejected');
@@ -88,9 +95,6 @@ const CourseCard = ({ course }: CourseCardProps) => {
     setIsEnrolling(true);
     
     try {
-      // Refresh enrollment data before checking status
-      await refreshEnrollmentRequests();
-      
       // Check if user is actually enrolled (has active enrollment)
       const isActuallyEnrolled = await isUserEnrolled(courseId);
       setIsEnrolled(isActuallyEnrolled);
@@ -134,6 +138,11 @@ const CourseCard = ({ course }: CourseCardProps) => {
     } finally {
       setIsEnrolling(false);
     }
+  };
+
+  const handlePaymentClose = async () => {
+    setShowPaymentForm(false);
+    await loadStatuses(true);
   };
 
   const getEnrollButtonText = () => {
@@ -322,7 +331,7 @@ const CourseCard = ({ course }: CourseCardProps) => {
 
     <PaymentForm
       isOpen={showPaymentForm}
-      onClose={() => setShowPaymentForm(false)}
+      onClose={handlePaymentClose}
       courseId={courseId}
       courseTitle={course.title}
       coursePrice={course.price}

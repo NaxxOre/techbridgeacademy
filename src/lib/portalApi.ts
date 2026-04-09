@@ -12,6 +12,15 @@ export type CertificateRecord = {
 };
 
 type CertificateScope = "student" | "admin";
+type StudentCourseStatus = {
+  isEnrolled: boolean;
+  paymentStatus: string | null;
+  enrollmentStatus: string | null;
+};
+
+const STATUS_CACHE_TTL_MS = 10_000;
+const studentStatusCache = new Map<string, { expiresAt: number; value: StudentCourseStatus }>();
+const pendingStudentStatusRequests = new Map<string, Promise<StudentCourseStatus>>();
 
 function buildQuery(params: Record<string, string>) {
   const search = new URLSearchParams();
@@ -24,7 +33,23 @@ function buildQuery(params: Record<string, string>) {
 async function readJson<T>(response: Response): Promise<T> {
   const text = await response.text();
   if (!text) return {} as T;
-  return JSON.parse(text) as T;
+
+  const contentType = response.headers.get("content-type") || "";
+  const looksLikeHtml = text.trim().startsWith("<!DOCTYPE") || text.trim().startsWith("<html");
+
+  if (!contentType.includes("application/json") || looksLikeHtml) {
+    throw new Error(
+      looksLikeHtml
+        ? "The API returned HTML instead of JSON. Use `vercel dev` locally so `/api/*` routes are available."
+        : `Unexpected API response: ${text.slice(0, 160)}`
+    );
+  }
+
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Invalid JSON response: ${text.slice(0, 160)}`);
+  }
 }
 
 export async function fetchCertificates(params: {
@@ -84,30 +109,59 @@ export async function fetchStudentCourseStatus(params: {
   courseId: string;
   userId: string;
   userEmail: string;
+  force?: boolean;
 }) {
-  const response = await fetch(
-    `/api/student-status?${buildQuery({
-      courseId: params.courseId,
-      userId: params.userId,
-      userEmail: params.userEmail,
-    })}`
-  );
+  const cacheKey = `${params.userId}:${params.userEmail}:${params.courseId}`;
 
-  const body = await readJson<{
-    ok?: boolean;
-    isEnrolled?: boolean;
-    paymentStatus?: string | null;
-    enrollmentStatus?: string | null;
-    error?: string;
-  }>(response);
+  if (!params.force) {
+    const cached = studentStatusCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
 
-  if (!response.ok || !body.ok) {
-    throw new Error(body.error || "Failed to load course status");
+    const pendingRequest = pendingStudentStatusRequests.get(cacheKey);
+    if (pendingRequest) {
+      return pendingRequest;
+    }
   }
 
-  return {
-    isEnrolled: !!body.isEnrolled,
-    paymentStatus: body.paymentStatus ?? null,
-    enrollmentStatus: body.enrollmentStatus ?? null,
-  };
+  const requestPromise = (async () => {
+    const response = await fetch(
+      `/api/student-status?${buildQuery({
+        courseId: params.courseId,
+        userId: params.userId,
+        userEmail: params.userEmail,
+      })}`
+    );
+
+    const body = await readJson<{
+      ok?: boolean;
+      isEnrolled?: boolean;
+      paymentStatus?: string | null;
+      enrollmentStatus?: string | null;
+      error?: string;
+    }>(response);
+
+    if (!response.ok || !body.ok) {
+      throw new Error(body.error || "Failed to load course status");
+    }
+
+    const value = {
+      isEnrolled: !!body.isEnrolled,
+      paymentStatus: body.paymentStatus ?? null,
+      enrollmentStatus: body.enrollmentStatus ?? null,
+    };
+
+    studentStatusCache.set(cacheKey, {
+      expiresAt: Date.now() + STATUS_CACHE_TTL_MS,
+      value,
+    });
+
+    return value;
+  })().finally(() => {
+    pendingStudentStatusRequests.delete(cacheKey);
+  });
+
+  pendingStudentStatusRequests.set(cacheKey, requestPromise);
+  return requestPromise;
 }
