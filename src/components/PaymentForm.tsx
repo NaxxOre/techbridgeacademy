@@ -50,8 +50,8 @@ interface PaymentField {
 }
 
 const MAX_PAYMENT_PROOF_BYTES = 5 * 1024 * 1024;
-const PAYMENT_PROOF_OPTIMIZE_THRESHOLD_BYTES = 2 * 1024 * 1024;
-const PAYMENT_PROOF_MAX_DIMENSION = 1800;
+const PAYMENT_PROOF_OPTIMIZE_THRESHOLD_BYTES = 1024 * 1024;
+const PAYMENT_PROOF_MAX_DIMENSION = 1400;
 
 const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, courseTitle, coursePrice }) => {
   const [studentName, setStudentName] = useState('');
@@ -64,6 +64,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
   const [paymentFields, setPaymentFields] = useState<PaymentField[]>([]);
   const [additionalData, setAdditionalData] = useState<Record<string, any>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitStage, setSubmitStage] = useState<'idle' | 'uploading' | 'saving'>('idle');
 
   // Coupon state
   const [couponCode, setCouponCode] = useState('');
@@ -95,6 +96,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     setCouponInfo(null);
     setStudentPhone('');
     setFinalPrice(priceNumber);
+    setSubmitStage('idle');
     onClose();
   }, [onClose, priceNumber, resetProofFields]);
 
@@ -363,6 +365,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     }
 
     setIsSubmitting(true);
+    setSubmitStage('uploading');
 
     try {
       // Upload proof
@@ -390,6 +393,8 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
         })
       );
       const processed: Record<string, any> = Object.fromEntries(processedEntries);
+
+      setSubmitStage('saving');
 
       // Insert order (save coupon + final)
       const { data: orderData, error: orderErr } = await supabase
@@ -450,6 +455,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
       console.error(error);
       toast({ title: 'Submission Error', description: 'Failed to submit payment. Please try again.', variant: 'destructive' });
     } finally {
+      setSubmitStage('idle');
       setIsSubmitting(false);
     }
   };
@@ -458,7 +464,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     <Dialog
       open={isOpen}
       onOpenChange={(open) => {
-        if (!open) {
+        if (!open && !isSubmitting) {
           handleDialogClose();
         }
       }}
@@ -667,7 +673,11 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
                 Cancel
               </Button>
               <Button type="submit" className="flex-1" disabled={isSubmitting}>
-                {isSubmitting ? 'Payment Under Review…' : 'Submit Payment'}
+                {submitStage === 'uploading'
+                  ? 'Uploading Proof...'
+                  : submitStage === 'saving'
+                    ? 'Processing Payment...'
+                    : 'Submit Payment'}
               </Button>
             </div>
           </form>
