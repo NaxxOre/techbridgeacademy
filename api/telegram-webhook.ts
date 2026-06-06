@@ -174,7 +174,7 @@ export async function POST(request: Request) {
 
     await sendTelegramMessage(
       chatId,
-      `This Telegram account is already linked to user "${existingByChat.email}". One Telegram account can only be used for one user.`
+      "This Telegram account is already linked to another user. One Telegram account can only be used for one user."
     );
     return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
   }
@@ -196,7 +196,7 @@ export async function POST(request: Request) {
 
       await sendTelegramMessage(
         chatId,
-        `This Telegram account is already linked to user "${existingVerifiedEmail.email}". One Telegram account can only be used for one user.`
+        "This Telegram account is already linked to another user. One Telegram account can only be used for one user."
       );
       return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
     }
@@ -218,7 +218,7 @@ export async function POST(request: Request) {
 
       await sendTelegramMessage(
         chatId,
-        `This Telegram account is already linked to user "${existingByTgName.email}". One Telegram account can only be used for one user.`
+        "This Telegram account is already linked to another user. One Telegram account can only be used for one user."
       );
       return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
     }
@@ -238,7 +238,7 @@ export async function POST(request: Request) {
 
       await sendTelegramMessage(
         chatId,
-        `This Telegram account is already linked to user "${otherUser.name}". One Telegram account can only be used for one user.`
+        "This Telegram account is already linked to another user. One Telegram account can only be used for one user."
       );
       return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
     }
