@@ -134,8 +134,9 @@ export async function POST(request: Request) {
     return json({ ok: true, expired: true });
   }
 
-  const expectedUsername = normalizeUsername(verification.tg_username);
+  const tgUserId = message?.from?.id;
   const incomingUsername = normalizeUsername(message?.from?.username);
+  const expectedUsername = normalizeUsername(verification.tg_username);
 
   if (
     expectedUsername &&
@@ -153,6 +154,118 @@ export async function POST(request: Request) {
     return json({ ok: true, mismatch: true });
   }
 
+  // ========== ENFORCEMENT: One Telegram account per user ==========
+  // PRIMARY: check if this chat_id is already verified for a DIFFERENT email
+  const { data: existingByChat } = await supabase
+    .from("telegram_verifications")
+    .select("id, email, full_name")
+    .eq("status", "verified")
+    .eq("chat_id", String(chatId))
+    .neq("email", verification.email)
+    .order("verified_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (existingByChat) {
+    await supabase
+      .from("telegram_verifications")
+      .update({ status: "mismatch" })
+      .eq("id", verification.id);
+
+    await sendTelegramMessage(
+      chatId,
+      `This Telegram account is already linked to user "${existingByChat.email}". One Telegram account can only be used for one user.`
+    );
+    return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
+  }
+
+  // SECONDARY: check telegram_verified_emails table (authoritative registry)
+  if (tgUserId) {
+    const { data: existingVerifiedEmail } = await supabase
+      .from("telegram_verified_emails")
+      .select("email, tg_username")
+      .eq("tg_user_id", String(tgUserId))
+      .neq("email", verification.email)
+      .maybeSingle();
+
+    if (existingVerifiedEmail) {
+      await supabase
+        .from("telegram_verifications")
+        .update({ status: "mismatch" })
+        .eq("id", verification.id);
+
+      await sendTelegramMessage(
+        chatId,
+        `This Telegram account is already linked to user "${existingVerifiedEmail.email}". One Telegram account can only be used for one user.`
+      );
+      return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
+    }
+  }
+
+  if (incomingUsername) {
+    const { data: existingByTgName } = await supabase
+      .from("telegram_verified_emails")
+      .select("email")
+      .eq("tg_username", incomingUsername)
+      .neq("email", verification.email)
+      .maybeSingle();
+
+    if (existingByTgName) {
+      await supabase
+        .from("telegram_verifications")
+        .update({ status: "mismatch" })
+        .eq("id", verification.id);
+
+      await sendTelegramMessage(
+        chatId,
+        `This Telegram account is already linked to user "${existingByTgName.email}". One Telegram account can only be used for one user.`
+      );
+      return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
+    }
+
+    const { data: otherUser } = await supabase
+      .from("users")
+      .select("id, name")
+      .eq("tg_username", incomingUsername)
+      .neq("name", verification.email)
+      .maybeSingle();
+
+    if (otherUser) {
+      await supabase
+        .from("telegram_verifications")
+        .update({ status: "mismatch" })
+        .eq("id", verification.id);
+
+      await sendTelegramMessage(
+        chatId,
+        `This Telegram account is already linked to user "${otherUser.name}". One Telegram account can only be used for one user.`
+      );
+      return json({ ok: true, mismatch: true, reason: "telegram_already_taken" });
+    }
+  }
+
+  // TERTIARY: check users table for stored tg_username on THIS user
+  const { data: userRecord } = await supabase
+    .from("users")
+    .select("id, tg_username")
+    .eq("name", verification.email)
+    .maybeSingle();
+
+  const storedTg = normalizeUsername(userRecord?.tg_username);
+  if (storedTg && (!incomingUsername || incomingUsername !== storedTg)) {
+    await supabase
+      .from("telegram_verifications")
+      .update({ status: "mismatch" })
+      .eq("id", verification.id);
+
+    await sendTelegramMessage(
+      chatId,
+      `This username is already linked to Telegram @${storedTg}. Please use that account or contact support.`
+    );
+    return json({ ok: true, mismatch: true, reason: "username_already_linked" });
+  }
+
+  // Prevent same username from being verified with a different Telegram account
   const { data: existingVerified, error: existingVerifiedError } = await supabase
     .from("telegram_verifications")
     .select("id, chat_id")
@@ -180,6 +293,7 @@ export async function POST(request: Request) {
     return json({ ok: true, mismatch: true, reason: "email_already_linked" });
   }
 
+  // ========== SUCCESS: mark verified ==========
   const verifiedAt = new Date().toISOString();
   const { error: updateError } = await supabase
     .from("telegram_verifications")
@@ -194,6 +308,30 @@ export async function POST(request: Request) {
 
   if (updateError) {
     return json({ ok: false, error: updateError.message }, 500);
+  }
+
+  // Record in telegram_verified_emails (authoritative registry)
+  const displayName = verification.full_name || getDisplayName(message?.from);
+  const { error: upsertError } = await supabase
+    .from("telegram_verified_emails")
+    .upsert({
+      email: verification.email,
+      tg_user_id: tgUserId ? String(tgUserId) : String(chatId),
+      tg_username: incomingUsername || verification.tg_username || null,
+      full_name: displayName,
+      verified_at: verifiedAt,
+    }, { onConflict: "email" });
+
+  if (upsertError) {
+    console.error("upsert telegram_verified_emails error:", upsertError);
+  }
+
+  // Store the verified Telegram username in the users table for future enforcement
+  if (incomingUsername) {
+    await supabase
+      .from("users")
+      .update({ tg_username: incomingUsername })
+      .eq("name", verification.email);
   }
 
   await sendTelegramMessage(

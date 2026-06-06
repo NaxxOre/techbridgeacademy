@@ -1,5 +1,6 @@
 // AuthModal.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,14 +53,14 @@ interface AuthModalProps {
 
 export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthModalProps) {
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [tgUsername, setTgUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   // verification state
   const [token, setToken] = useState<string | null>(null);
-  const [tokenEmail, setTokenEmail] = useState<string | null>(null); // email used when token was created
+  const [tokenUsername, setTokenUsername] = useState<string | null>(null); // username used when token was created
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [tokenStatus, setTokenStatus] = useState<TokenStatus>("idle");
   const [copied, setCopied] = useState(false);
@@ -81,20 +82,20 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
           await sb.from("telegram_verifications").delete().eq("token", token);
         }
       })();
-      setToken(null); setTokenEmail(null); setExpiresAt(null); setTokenStatus("idle"); setCopied(false);
-      setName(""); setEmail(""); setPassword(""); setTgUsername("");
+      setToken(null); setTokenUsername(null); setExpiresAt(null); setTokenStatus("idle"); setCopied(false);
+      setUsername(""); setPassword(""); setTgUsername("");
     }
     // no else branch; opening is handled by user clicks
   }, [isOpen]);
 
-  // If user edits the email, invalidate any existing verification
+  // If user edits the username, invalidate any existing verification
   useEffect(() => {
-    if (token && tokenEmail && email !== tokenEmail) {
+    if (token && tokenUsername && username !== tokenUsername) {
       if (pollRef.current) window.clearInterval(pollRef.current);
-      setToken(null); setTokenEmail(null); setExpiresAt(null);
+      setToken(null); setTokenUsername(null); setExpiresAt(null);
       setTokenStatus("idle");
     }
-  }, [email, token, tokenEmail]);
+  }, [username, token, tokenUsername]);
 
   useEffect(() => () => { if (pollRef.current) window.clearInterval(pollRef.current); }, []);
 
@@ -106,7 +107,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
     pollRef.current = window.setInterval(async () => {
       const { data, error } = await sb
         .from("telegram_verifications")
-        .select("status,email")
+        .select("status,email,tg_username")
         .eq("token", tok)
         .maybeSingle();
 
@@ -122,7 +123,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
           if (pollRef.current) window.clearInterval(pollRef.current);
           toast({
             title: "Credentials mismatch",
-            description: "This email is linked to another Telegram account.",
+            description: "This username is linked to another Telegram account.",
             variant: "destructive",
           });
           return;
@@ -132,23 +133,23 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
       if (Date.now() > until) {
         if (pollRef.current) window.clearInterval(pollRef.current);
         setTokenStatus("idle");
-        setToken(null); setTokenEmail(null); setExpiresAt(null);
+        setToken(null); setTokenUsername(null); setExpiresAt(null);
         toast({ title: "Verification expired", description: "Generate a new code.", variant: "destructive" });
       }
     }, POLL_MS);
   };
 
   const createVerification = async () => {
-    if (!email.trim()) {
-      toast({ title: "Missing email", description: "Enter your email first.", variant: "destructive" });
+    if (!username.trim()) {
+      toast({ title: "Missing username", description: "Enter your username first.", variant: "destructive" });
       return;
     }
     const tok = makeToken();
     const until = Date.now() + VERIFY_WINDOW_MS;
 
     const { error } = await sb.from("telegram_verifications").insert({
-      email,
-      full_name: name || null,
+      email: username,
+      full_name: username,
       tg_username: tgUsername || null,
       token: tok,
       expires_at: new Date(until).toISOString(),
@@ -161,7 +162,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
     }
 
     setToken(tok);
-    setTokenEmail(email);
+    setTokenUsername(username);
     setExpiresAt(until);
     setTokenStatus("pending");
     setCopied(false);
@@ -184,23 +185,23 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
   const handleSubmit = async (ev: React.FormEvent) => {
     ev.preventDefault();
 
-    // Must have a verified token for THIS email in this session
-    if (!(token && tokenStatus === "verified" && tokenEmail === email)) {
+    // Must have a verified token for THIS username in this session
+    if (!(token && tokenStatus === "verified" && tokenUsername === username)) {
       toast({ title: "Verification required", description: "Verify via Telegram before continuing.", variant: "destructive" });
       if (!token) await createVerification();
       return;
     }
 
     if (mode === "signup") {
-      const ok = await signup(email, password, name);
+      const ok = await signup(username, password);
       if (ok) { toast({ title: "Sign up successful!", description: "Welcome!" }); onClose(); navigate("/courses"); }
       else   { toast({ title: "Sign up failed", description: "Please try again", variant: "destructive" }); }
       return;
     }
 
-    const ok = await login(email, password);
+    const ok = await login(username, password);
     if (ok) { toast({ title: "Login successful!", description: "Welcome back!" }); onClose(); navigate("/courses"); }
-    else   { toast({ title: "Login failed", description: "Invalid email or password", variant: "destructive" }); }
+    else   { toast({ title: "Login failed", description: "Invalid username or password", variant: "destructive" }); }
   };
 
   const switchMode = () => {
@@ -210,7 +211,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
     if (token && tokenStatus === "pending") {
       sb.from("telegram_verifications").delete().eq("token", token).then(() => {});
     }
-    setToken(null); setTokenEmail(null); setExpiresAt(null); setTokenStatus("idle"); setCopied(false);
+    setToken(null); setTokenUsername(null); setExpiresAt(null); setTokenStatus("idle"); setCopied(false);
   };
 
   return (
@@ -223,16 +224,9 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === "signup" && (
-            <div className="space-y-2">
-              <Label htmlFor="name">Full Name</Label>
-              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Your full name" />
-            </div>
-          )}
-
           <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="you@example.com" />
+            <Label htmlFor="username">Username</Label>
+            <Input id="username" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="Your username" />
           </div>
 
           {mode === "signup" && (
@@ -244,7 +238,25 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
 
           <div className="space-y-2">
             <Label htmlFor="password">Password</Label>
-            <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="Password" />
+            <div className="relative">
+              <Input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                placeholder="Password"
+                className="pr-10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700 focus:outline-none"
+                tabIndex={-1}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           {/* Telegram verification */}
@@ -253,7 +265,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
               <div className="text-sm">
                 <div className="font-medium">Telegram verification</div>
                 <div className="text-muted-foreground">
-                  {tokenStatus === "verified" && tokenEmail === email
+                  {tokenStatus === "verified" && tokenUsername === username
                     ? "Verified ✅"
                     : token
                     ? tokenStatus === "mismatch"
@@ -268,7 +280,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
   disabled={tokenStatus === "pending"}
   className="bg-[#191970] hover:bg-[#2a2a7a] text-white disabled:opacity-50 disabled:cursor-not-allowed"
 >
-  {tokenStatus === "verified" && tokenEmail === email ? "Verified" : "Get Code"}
+  {tokenStatus === "verified" && tokenUsername === username ? "Verified" : "Get Code"}
 </Button>
 
             </div>

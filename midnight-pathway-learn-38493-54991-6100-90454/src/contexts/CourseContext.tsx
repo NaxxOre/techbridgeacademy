@@ -225,7 +225,7 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
           }));
 
           setCourses(formatted);
-          console.log('Loaded courses:', formatted.length);
+          // Courses loaded
         }
       } catch (err) {
         console.error('Error loading courses from database:', err);
@@ -292,7 +292,7 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
      ========================= */
 
   const addCourse = async (course: Course) => {
-    console.log('Adding course:', course.id);
+    // Adding course
 
     // Insert course
     const { error: courseError } = await supabase.from('courses').insert({
@@ -519,7 +519,7 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
       }));
 
       setCourses(mapped);
-      console.log('Course added and reloaded');
+      // Course added and reloaded
     }
   };
 

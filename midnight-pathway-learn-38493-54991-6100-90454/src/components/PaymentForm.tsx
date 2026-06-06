@@ -147,7 +147,7 @@ const PaymentForm: React.FC<PaymentFormProps> = ({ isOpen, onClose, courseId, co
     loadPaymentFields();
     if (user) {
       setStudentName(user.name || '');
-      setStudentEmail(user.email || '');
+      setStudentEmail(user.name || '');
     }
   }, [isOpen, user]);
 

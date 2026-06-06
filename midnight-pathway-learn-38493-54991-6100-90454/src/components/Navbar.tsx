@@ -1,7 +1,7 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { GraduationCap, Menu, X, LogOut, Settings, User } from 'lucide-react';
+import { GraduationCap, Menu, X, LogOut, Settings, User, UserCog } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import AuthModal from '@/components/AuthModal';
@@ -28,6 +28,10 @@ const Navbar = ({ onOpenAuth }: NavbarProps) => {
 
   const handleDashboard = () => {
     navigate('/dashboard');
+  };
+
+  const handleInstructorPanel = () => {
+    navigate('/instructor');
   };
 
   const openAuthModal = (mode: 'login' | 'signup') => {
@@ -92,6 +96,14 @@ const Navbar = ({ onOpenAuth }: NavbarProps) => {
                     >
                       <Settings className="w-4 h-4 mr-2" />
                       Admin Panel
+                    </Button>
+                  ) : user.role === 'instructor' ? (
+                    <Button 
+                      onClick={handleInstructorPanel}
+                      className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-xl"
+                    >
+                      <UserCog className="w-4 h-4 mr-2" />
+                      Instructor Panel
                     </Button>
                   ) : (
                     <Button 
@@ -178,6 +190,14 @@ const Navbar = ({ onOpenAuth }: NavbarProps) => {
                       >
                         <Settings className="w-4 h-4 mr-2" />
                         Admin Panel
+                      </Button>
+                    ) : user.role === 'instructor' ? (
+                      <Button 
+                        onClick={handleInstructorPanel}
+                        className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-xl w-full"
+                      >
+                        <UserCog className="w-4 h-4 mr-2" />
+                        Instructor Panel
                       </Button>
                     ) : (
                       <Button 

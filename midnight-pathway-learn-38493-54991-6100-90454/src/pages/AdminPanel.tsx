@@ -6,7 +6,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/components/ui/use-toast';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle, XCircle, Clock, Users, BookOpen, Plus, Edit, ArrowLeft, Lock, FileText, MessageSquare, Video, Trophy, CreditCard } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, Users, BookOpen, Plus, Edit, ArrowLeft, Lock, FileText, MessageSquare, Video, Trophy, CreditCard, UserCog } from 'lucide-react';
 import ComprehensiveCourseCreator from '@/components/ComprehensiveCourseCreator';
 import EditCourseManager from '@/components/EditCourseManager';
 import BatchModuleManager from '@/components/BatchModuleManager';
@@ -16,6 +16,7 @@ import DemoManager from '@/components/DemoManager';
 import InboxManager from '@/components/InboxManager';
 import CompletionTracker from '@/components/CompletionTracker';
 import PaymentManager from '@/components/PaymentManager';
+import InstructorManager from '@/components/InstructorManager';
 
 const AdminPanel = () => {
   const { user } = useAuth();
@@ -58,7 +59,7 @@ const AdminPanel = () => {
         <Tabs defaultValue="completion" className="space-y-4 sm:space-y-6">
           {/* Mobile-optimized tab list */}
           <div className="overflow-x-auto">
-            <TabsList className="grid grid-cols-9 lg:grid-cols-9 bg-white rounded-2xl p-1 shadow-sm min-w-max w-full">
+            <TabsList className="grid grid-cols-10 lg:grid-cols-10 bg-white rounded-2xl p-1 shadow-sm min-w-max w-full">
               <TabsTrigger value="completion" className="rounded-xl text-xs sm:text-sm px-2 sm:px-3">
                 <Trophy className="w-3 h-3 sm:w-4 sm:h-4 sm:mr-2" />
                 <span className="hidden sm:inline">Completion</span>
@@ -94,6 +95,10 @@ const AdminPanel = () => {
               <TabsTrigger value="payments" className="rounded-xl text-xs sm:text-sm px-2 sm:px-3">
                 <CreditCard className="w-3 h-3 sm:w-4 sm:h-4 sm:mr-2" />
                 <span className="hidden sm:inline">Payments</span>
+              </TabsTrigger>
+              <TabsTrigger value="instructors" className="rounded-xl text-xs sm:text-sm px-2 sm:px-3">
+                <UserCog className="w-3 h-3 sm:w-4 sm:h-4 sm:mr-2" />
+                <span className="hidden sm:inline">Instructors</span>
               </TabsTrigger>
             </TabsList>
           </div>
@@ -142,6 +147,11 @@ const AdminPanel = () => {
           {/* Payments Tab */}
           <TabsContent value="payments">
             <PaymentManager />
+          </TabsContent>
+
+          {/* Instructors Tab */}
+          <TabsContent value="instructors">
+            <InstructorManager />
           </TabsContent>
         </Tabs>
       </div>

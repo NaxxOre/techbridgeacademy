@@ -16,6 +16,7 @@ import About from "./pages/About";
 import Contact from "./pages/Contact";
 import Dashboard from "./pages/Dashboard";
 import AdminPanel from "./pages/AdminPanel";
+import InstructorPanel from "./pages/InstructorPanel";
 import AssignmentPage from "./pages/AssignmentPage";
 import QuizResults from "./pages/QuizResults";
 import NotFound from "./pages/NotFound";
@@ -46,6 +47,7 @@ const App = () => (
                     <Route path="/contact" element={<Contact />} />
                     <Route path="/dashboard" element={<Dashboard />} />
                     <Route path="/admin" element={<AdminPanel />} />
+                    <Route path="/instructor" element={<InstructorPanel />} />
                     <Route path="/verify-instructions" element={<VerifyInstructions />} />
                     <Route path="/assignment/:courseId/:moduleId/:assignmentId" element={<AssignmentPage />} />
                     <Route path="*" element={<NotFound />} />

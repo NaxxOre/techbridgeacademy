@@ -16,14 +16,14 @@ interface User {
   id: string;
   email: string;
   name: string;
-  role: 'student' | 'admin';
+  role: 'student' | 'admin' | 'instructor';
 }
 
 interface UserWithPassword {
   id: string;
   email: string;
   name: string;
-  role: 'student' | 'admin';
+  role: 'student' | 'admin' | 'instructor';
   password: string;
 }
 
@@ -40,9 +40,9 @@ interface EnrollmentRequest {
 
 interface AuthContextType {
   user: User | null;
-  login: (email: string, password: string) => Promise<boolean>;
+  login: (username: string, password: string) => Promise<boolean>;
   logout: () => void;
-  signup: (email: string, password: string, name: string) => Promise<boolean>;
+  signup: (username: string, password: string) => Promise<boolean>;
   requestEnrollment: (courseId: string, courseTitle: string) => Promise<{ success: boolean }>;
   getEnrollmentRequests: () => EnrollmentRequest[];
   updateEnrollmentRequest: (requestId: string, status: 'approved' | 'rejected') => Promise<void>;
@@ -50,6 +50,7 @@ interface AuthContextType {
   isUserEnrolled: (courseId: string) => Promise<boolean>;
   hasUserPendingRequest: (courseId: string) => boolean;
   refreshEnrollmentRequests: () => Promise<void>;
+  getInstructorCourses: () => Promise<string[]>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -130,39 +131,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [loadEnrollmentRequests]);
 
-  const login = useCallback(async (email: string, password: string): Promise<boolean> => {
+  const login = useCallback(async (username: string, password: string): Promise<boolean> => {
     try {
-      console.log('Login attempt for email:', email);
-      
-      // Query the users table to find user with matching email
+      // Query the users table to find user with matching username (name column)
       const { data: userData, error } = await supabase
         .from('users')
         .select('*')
-        .eq('email', email)
+        .eq('name', username)
         .single();
-      
+
       if (error || !userData) {
-        console.log('User not found in database:', error);
         return false;
       }
-      
+
       // Verify password matches
       if (userData.password !== password) {
-        console.log('Invalid password for user:', email);
         return false;
       }
-      
+
       // Login successful - set user
       const loggedInUser: User = {
         id: userData.id,
-        email: userData.email,
+        email: userData.email || '',
         name: userData.name,
-        role: userData.role as 'student' | 'admin'
+        role: userData.role as 'student' | 'admin' | 'instructor'
       };
-      
+
       setUser(loggedInUser);
-      console.log('User logged in successfully:', loggedInUser);
-      
       return true;
     } catch (error) {
       console.error('Login error:', error);
@@ -172,57 +167,52 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = useCallback(() => {
     setUser(null);
-    console.log('User logged out');
   }, []);
 
-  const signup = useCallback(async (email: string, password: string, name: string): Promise<boolean> => {
+  const signup = useCallback(async (username: string, password: string): Promise<boolean> => {
     try {
-      console.log('Signup attempt for email:', email);
-      
-      // Check if user already exists in database
-      const { data: existingUser, error: checkError } = await supabase
+      // Check if username already exists in database
+      const { data: existingUser } = await supabase
         .from('users')
         .select('id')
-        .eq('email', email)
-        .single();
-      
+        .eq('name', username)
+        .maybeSingle();
+
       if (existingUser) {
-        console.log('User already exists');
         return false;
       }
-      
-      // Determine role (admin for specific emails)
-      const isAdmin = email === 'admin123admin@gmail.com' || email === 'admin@example.com';
+
+      // Determine role (admin for specific usernames)
+      const isAdmin = username === 'admin' || username === 'admin123';
       const role = isAdmin ? 'admin' : 'student';
-      
+      const fakeEmail = `${username.replace(/\s+/g, '_')}@placeholder.local`;
+
       // Insert new user into database
       const { data: newUserData, error: insertError } = await supabase
         .from('users')
         .insert({
-          email,
-          name: isAdmin ? 'Admin User' : name,
+          name: username,
+          email: fakeEmail,
           role,
           password: isAdmin ? 'admin123' : password
         })
         .select()
         .single();
-      
+
       if (insertError) {
         console.error('Error creating user:', insertError);
         return false;
       }
-      
+
       // Set as current user
       const newUser: User = {
         id: newUserData.id,
-        email: newUserData.email,
+        email: newUserData.email || '',
         name: newUserData.name,
-        role: newUserData.role as 'student' | 'admin'
+        role: newUserData.role as 'student' | 'admin' | 'instructor'
       };
-      
+
       setUser(newUser);
-      console.log('User signed up successfully:', newUser);
-      
       return true;
     } catch (error) {
       console.error('Signup error:', error);
@@ -232,7 +222,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const requestEnrollment = useCallback(async (courseId: string, courseTitle: string): Promise<{ success: boolean }> => {
     if (!user) {
-      console.log('No user found for enrollment request');
       return { success: false };
     }
     
@@ -267,7 +256,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       };
       
       setEnrollmentRequests(prev => [...prev, newRequest]);
-      console.log('Enrollment request created:', newRequest);
+      // Enrollment request created
       void notifyAdminTelegram({
         type: 'enrollment_request_created',
         requestId: newRequestData.id,
@@ -317,7 +306,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (enrollmentError) {
               console.error('Error creating enrollment:', enrollmentError);
             } else {
-              console.log(`Created enrollment for user ${request.userId} in course ${request.courseId}`);
+              // Enrollment created
             }
           }
         }
@@ -333,7 +322,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setEnrollmentRequests(prev =>
         prev.map(req => req.id === requestId ? { ...req, status } : req)
       );
-      console.log(`Enrollment request ${requestId} updated to ${status}`);
+      // Enrollment request updated
     } catch (error) {
       console.error('Error updating enrollment request:', error);
     }
@@ -401,6 +390,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     await loadEnrollmentRequests();
   }, [loadEnrollmentRequests]);
 
+  const getInstructorCourses = useCallback(async (): Promise<string[]> => {
+    if (!user || user.role !== 'instructor') return [];
+    try {
+      const { data, error } = await supabase
+        .from('course_instructors' as any)
+        .select('course_id')
+        .eq('instructor_id', user.id);
+      if (error) {
+        console.error('Error loading instructor courses:', error);
+        return [];
+      }
+      return (data || []).map((row: any) => row.course_id);
+    } catch (error) {
+      console.error('Error loading instructor courses:', error);
+      return [];
+    }
+  }, [user]);
+
   const contextValue = useMemo(() => ({
     user,
     login,
@@ -412,7 +419,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     getUserEnrollments,
     isUserEnrolled,
     hasUserPendingRequest,
-    refreshEnrollmentRequests
+    refreshEnrollmentRequests,
+    getInstructorCourses
   }), [
     user,
     login,
@@ -424,7 +432,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     getUserEnrollments,
     isUserEnrolled,
     hasUserPendingRequest,
-    refreshEnrollmentRequests
+    refreshEnrollmentRequests,
+    getInstructorCourses
   ]);
 
   return (
