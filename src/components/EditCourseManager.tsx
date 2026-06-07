@@ -3,7 +3,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Edit, Image, BookOpen, List, Video } from 'lucide-react';
+import { Edit, Image, BookOpen, List, Video, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { useCourseContext, Course } from '@/contexts/CourseContext';
@@ -118,7 +118,7 @@ const fetchCourseFromDB = async (courseId: string): Promise<Course | null> => {
 
 const EditCourseManager = () => {
   const { toast } = useToast();
-  const { courses, updateCourse } = useCourseContext();
+  const { courses, updateCourse, deleteCourse } = useCourseContext();
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [previewContent, setPreviewContent] = useState({
     thumbnail: null as File | null,
@@ -218,6 +218,36 @@ const EditCourseManager = () => {
     toast({ title: 'ScreenPal video updated!', description: `Video ${screenpalId} set as preview.` });
   };
 
+  const handleDeleteCourse = async (courseId: string, courseTitle: string) => {
+    if (!confirm(`Are you sure you want to delete "${courseTitle}"? This will permanently delete the course and all its content including modules, videos, files, assignments, and quizzes. This action cannot be undone.`)) {
+      return;
+    }
+
+    try {
+      // Delete the course - Supabase should cascade delete related data if foreign keys are set up
+      const { error } = await supabase.from('courses').delete().eq('id', courseId);
+
+      if (error) {
+        console.error('Delete failed:', error);
+        toast({ title: 'Delete failed', description: error.message, variant: 'destructive' });
+        return;
+      }
+
+      // Remove from course context
+      deleteCourse(courseId);
+
+      // Close the selected course if it was the one being edited
+      if (selectedCourse?.id === courseId) {
+        setSelectedCourse(null);
+      }
+
+      toast({ title: 'Course deleted', description: `"${courseTitle}" has been permanently deleted.` });
+    } catch (error) {
+      console.error('Delete error:', error);
+      toast({ title: 'Delete failed', description: 'An unexpected error occurred.', variant: 'destructive' });
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Course Selection */}
@@ -249,10 +279,16 @@ const EditCourseManager = () => {
                       {course.status}
                     </Badge>
                   </div>
-                  <Button onClick={async () => setSelectedCourse(await fetchCourseFromDB(course.id))} className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-lg">
-                    <Edit className="w-4 h-4 mr-1" />
-                    Edit Course
-                  </Button>
+                  <div className="flex items-center space-x-2">
+                    <Button onClick={async () => setSelectedCourse(await fetchCourseFromDB(course.id))} className="bg-[#191970] hover:bg-[#2a2a7a] text-white rounded-lg">
+                      <Edit className="w-4 h-4 mr-1" />
+                      Edit Course
+                    </Button>
+                    <Button onClick={() => handleDeleteCourse(course.id, course.title)} variant="destructive" className="rounded-lg">
+                      <Trash2 className="w-4 h-4 mr-1" />
+                      Delete
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>

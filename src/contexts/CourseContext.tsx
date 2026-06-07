@@ -103,6 +103,7 @@ interface CourseContextType {
   updateCourse: (id: string, course: Partial<Course>) => void; // local update (UI)
   getCourse: (id: string) => Course | undefined;
   publishCourse: (id: string) => void; // local
+  deleteCourse: (id: string) => void; // local
   unlockNextModule: (courseId: string, currentModuleId: string, userId?: string) => Promise<void>;
 }
 
@@ -551,6 +552,10 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
     updateCourse(id, { status: 'published' });
   };
 
+  const deleteCourse = (id: string) => {
+    setCourses((prev) => prev.filter((c) => c.id !== id));
+  };
+
   const unlockNextModule = async (courseId: string, currentModuleId: string, userId?: string) => {
     if (!userId) return;
 
@@ -632,6 +637,7 @@ export const CourseProvider = ({ children }: { children: React.ReactNode }) => {
         updateCourse,
         getCourse,
         publishCourse,
+        deleteCourse,
         unlockNextModule,
       }}
     >
