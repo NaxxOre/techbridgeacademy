@@ -58,6 +58,11 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
+  // username availability check
+  type Availability = "idle" | "checking" | "available" | "taken";
+  const [usernameStatus, setUsernameStatus] = useState<Availability>("idle");
+  const usernameCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // verification state
   const [token, setToken] = useState<string | null>(null);
   const [tokenUsername, setTokenUsername] = useState<string | null>(null); // username used when token was created
@@ -83,7 +88,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
         }
       })();
       setToken(null); setTokenUsername(null); setExpiresAt(null); setTokenStatus("idle"); setCopied(false);
-      setUsername(""); setPassword(""); setTgUsername("");
+      setUsername(""); setPassword(""); setTgUsername(""); setUsernameStatus("idle");
     }
     // no else branch; opening is handled by user clicks
   }, [isOpen]);
@@ -97,7 +102,10 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
     }
   }, [username, token, tokenUsername]);
 
-  useEffect(() => () => { if (pollRef.current) window.clearInterval(pollRef.current); }, []);
+  useEffect(() => () => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+    if (usernameCheckRef.current) clearTimeout(usernameCheckRef.current);
+  }, []);
 
   const deepLinkBase = useMemo(() => `tg://resolve?domain=${BOT_USERNAME}`, []);
   const deepLinkWithToken = (t: string) => `${deepLinkBase}&start=${t}`;
@@ -142,6 +150,10 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
   const createVerification = async () => {
     if (!username.trim()) {
       toast({ title: "Missing username", description: "Enter your username first.", variant: "destructive" });
+      return;
+    }
+    if (mode === "signup" && usernameStatus === "taken") {
+      toast({ title: "Username taken", description: "Choose a different username.", variant: "destructive" });
       return;
     }
     const tok = makeToken();
@@ -193,6 +205,17 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
     }
 
     if (mode === "signup") {
+      if (usernameStatus === "taken") {
+        toast({ title: "Username taken", description: "Choose a different username.", variant: "destructive" });
+        return;
+      }
+      // Defense-in-depth: quick re-check right before insert
+      const { data: existing } = await sb.from("users").select("id").eq("name", username.trim()).maybeSingle();
+      if (existing) {
+        setUsernameStatus("taken");
+        toast({ title: "Username taken", description: "Choose a different username.", variant: "destructive" });
+        return;
+      }
       const ok = await signup(username, password);
       if (ok) { toast({ title: "Sign up successful!", description: "Welcome!" }); onClose(); navigate("/courses"); }
       else   { toast({ title: "Sign up failed", description: "Please try again", variant: "destructive" }); }
@@ -212,6 +235,29 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
       sb.from("telegram_verifications").delete().eq("token", token).then(() => {});
     }
     setToken(null); setTokenUsername(null); setExpiresAt(null); setTokenStatus("idle"); setCopied(false);
+    setUsernameStatus("idle");
+  };
+
+  // Debounced username availability check (signup only)
+  const checkUsername = async (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed || mode !== "signup") {
+      setUsernameStatus("idle");
+      return;
+    }
+    setUsernameStatus("checking");
+    const { data } = await sb.from("users").select("id").eq("name", trimmed).maybeSingle();
+    setUsernameStatus(data ? "taken" : "available");
+  };
+
+  const onUsernameBlur = () => {
+    if (usernameCheckRef.current) clearTimeout(usernameCheckRef.current);
+    usernameCheckRef.current = setTimeout(() => checkUsername(username), 300);
+  };
+
+  const onUsernameChange = (value: string) => {
+    setUsername(value);
+    if (mode === "signup") setUsernameStatus("idle");
   };
 
   return (
@@ -226,7 +272,23 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="username">Username</Label>
-            <Input id="username" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="Your username" />
+            <Input
+              id="username"
+              value={username}
+              onChange={(e) => onUsernameChange(e.target.value)}
+              onBlur={onUsernameBlur}
+              required
+              placeholder="Your username"
+              className={mode === "signup" && usernameStatus === "taken" ? "border-red-500 focus-visible:ring-red-500" : ""}
+            />
+            {mode === "signup" && usernameStatus !== "idle" && usernameStatus !== "checking" && (
+              <p className={`text-xs ${usernameStatus === "taken" ? "text-red-500" : "text-green-600"}`}>
+                {usernameStatus === "taken" ? "Username is already taken." : "Username is available."}
+              </p>
+            )}
+            {mode === "signup" && usernameStatus === "checking" && (
+              <p className="text-xs text-gray-500">Checking availability…</p>
+            )}
           </div>
 
           {mode === "signup" && (
@@ -277,7 +339,7 @@ export default function AuthModal({ isOpen, onClose, mode: initialMode }: AuthMo
               <Button
   type="button"
   onClick={createVerification}
-  disabled={tokenStatus === "pending"}
+  disabled={tokenStatus === "pending" || (mode === "signup" && usernameStatus === "taken")}
   className="bg-[#191970] hover:bg-[#2a2a7a] text-white disabled:opacity-50 disabled:cursor-not-allowed"
 >
   {tokenStatus === "verified" && tokenUsername === username ? "Verified" : "Get Code"}
