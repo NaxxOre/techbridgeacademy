@@ -23,6 +23,7 @@ import { useCourseContext } from '@/contexts/CourseContext';
 import { useToast } from '@/components/ui/use-toast';
 import Navbar from '@/components/Navbar';
 import PaymentForm from '@/components/PaymentForm';
+import AuthModal from '@/components/AuthModal';
 import { fetchStudentCourseStatus } from '@/lib/portalApi';
 
 const CourseDetail = () => {
@@ -36,6 +37,8 @@ const CourseDetail = () => {
   const [isEnrolled, setIsEnrolled] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
   const [enrollmentStatus, setEnrollmentStatus] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
 
   const course = getCourse(id || '');
   const courseId = id || '';
@@ -90,11 +93,8 @@ const CourseDetail = () => {
 
   const handleEnroll = async () => {
     if (!user) {
-      toast({
-        title: 'Please log in',
-        description: 'You need to log in to enroll in courses.',
-        variant: 'destructive',
-      });
+      setAuthMode('login');
+      setAuthModalOpen(true);
       return;
     }
 
@@ -520,6 +520,11 @@ const CourseDetail = () => {
         courseId={courseId}
         courseTitle={course.title}
         coursePrice={course.price}
+      />
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        mode={authMode}
       />
     </div>
   );
