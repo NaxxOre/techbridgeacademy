@@ -1,18 +1,13 @@
-# Welcome to your Lovable project
+#welcome to the full stack education learning platform!
+
+-
 
 ## Project info
+-full stack enterprise pwa web application
+-admin,user,instructor
+-self built Telegram authentication system by Aung Thar Oo
+-third party hosting for lecture video hosting 
 
-**URL**: https://lovable.dev/projects/843434da-f1c1-4045-a8d9-674e828c9be2
-
-## How can I edit this code?
-
-There are several ways of editing your application.
-
-**Use Lovable**
-
-Simply visit the [Lovable Project](https://lovable.dev/projects/843434da-f1c1-4045-a8d9-674e828c9be2) and start prompting.
-
-Changes made via Lovable will be committed automatically to this repo.
 
 **Use your preferred IDE**
 
@@ -59,15 +54,3 @@ This project is built with:
 - React
 - shadcn-ui
 - Tailwind CSS
-
-## How can I deploy this project?
-
-Simply open [Lovable](https://lovable.dev/projects/843434da-f1c1-4045-a8d9-674e828c9be2) and click on Share -> Publish.
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/tips-tricks/custom-domain#step-by-step-guide)
